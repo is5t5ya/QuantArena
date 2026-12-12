@@ -59,6 +59,28 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(r["points"][-1],dict(time="15:00",price=10.2,volume=800,avg=10.2))
 
     @patch.object(cn, "_read")
+    def test_invalid_minute_retries_without_mixing_feeds(self, read):
+        alternate = body({"market": 0, "code": "000001", "preClose": 10,
+                          "trends": ["2025-01-03 10:00,10,10,10,10,3,3000,10"]})
+        for minute in ("0960", "10x1", "101", "10100"):
+            with self.subTest(minute=minute):
+                rows = ["0959 10 1", f"{minute} 10 2", "1100 10 4"]
+                primary = body({"sz000001": {"qt": {}, "data": {"date": "20250103", "data": rows}}})
+                read.side_effect = [primary, alternate]
+                result = cn.intraday("000001")
+                self.assertEqual(result["source"], "东方财富")
+                self.assertEqual([(p["time"], p["volume"]) for p in result["points"]], [("10:00", 300)])
+
+    @patch.object(cn, "_read")
+    def test_invalid_minute_in_alternate_rejects_series(self, read):
+        read.side_effect = [TimeoutError(), body({
+            "market": 0, "code": "000001", "preClose": 10,
+            "trends": ["2025-01-03 13:59,10,10,10,10,1,1000,10",
+                       "2025-01-03 13:60,10,10,10,10,2,2000,10"]})]
+        with self.assertRaises(cn.MarketDataError):
+            cn.intraday("000001")
+
+    @patch.object(cn, "_read")
     def test_alternate_intraday_volume_is_already_per_minute(self, read):
         read.side_effect = [TimeoutError(),body({"market":0,"code":"000001","preClose":10,
             "trends":["2025-01-03 09:29,10,10,10,10,1,1000,10",

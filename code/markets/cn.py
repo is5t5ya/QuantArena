@@ -155,6 +155,9 @@ def daily(code: str, limit: int = 240) -> list[dict]:
 
 
 def _regular(hm):
+    # 跳过坏点会把它的累计量差额计入下一分钟，交由调用方切换整组数据。
+    if not re.fullmatch("(?:[01][0-9]|2[0-3]):[0-5][0-9]", hm):
+        raise ValueError("分时时刻无效")
     return "09:30" <= hm <= "11:30" or "13:01" <= hm <= "15:00"
 
 
