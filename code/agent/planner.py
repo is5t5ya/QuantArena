@@ -1,0 +1,103 @@
+"""可复算的日频基线。预测、风险限制和模拟账户执行分离。"""
+from statistics import fmean, pstdev
+from math import log
+
+VERSION = "ridge-cn-01"
+FACTORS = ("单日涨跌", "5 日动量", "20 日动量", "均线偏离", "20 日波动", "相对成交量")
+POOL = ("600036", "000001", "600900", "601318", "000333", "000858", "600030", "600519")
+
+
+def features(rows, i):
+    bars = rows[i - 20:i + 1]
+    prices = [b["close"] for b in bars]
+    daily = [b / a - 1 for a, b in zip(prices, prices[1:])]
+    return [
+        daily[-1], prices[-1] / prices[-6] - 1, prices[-1] / prices[0] - 1,
+        prices[-1] / fmean(prices[-10:]) - 1, pstdev(daily),
+        log((bars[-1]["volume"] + 1) / (fmean(b["volume"] for b in bars[:-1]) + 1)),
+    ]
+
+
+def solve(a, b):
+    # 标准化特征的正则化法方程是正定的，维度固定为 6。
+    system = [row[:] + [rhs] for row, rhs in zip(a, b)]
+    for i, row in enumerate(system):
+        pivot = row[i]
+        row[:] = [x / pivot for x in row]
+        for j, other in enumerate(system):
+            if j != i:
+                ratio = other[i]
+                other[:] = [x - ratio * y for x, y in zip(other, row)]
+    return [row[-1] for row in system]
+
+
+def score(rows):
+    """末日收盘后打分。标签为下一次开盘到再下一次开盘之间的收益。"""
+    if len(rows) < 102:
+        raise ValueError("可用日线不足 102 根")
+    xs, ys = [], []
+    for i in range(max(20, len(rows) - 162), len(rows) - 2):
+        xs.append(features(rows, i))
+        ys.append(rows[i + 2]["open"] / rows[i + 1]["open"] - 1)
+    means = [fmean(column) for column in zip(*xs)]
+    scales = [max(1e-6, pstdev(col)) for col in zip(*xs)]
+
+    def standardize(x):
+        return [max(-4, min(4, (v - m) / d)) for v, m, d in zip(x, means, scales)]
+    z = [standardize(row) for row in xs]
+    cols = list(zip(*z))
+    intercept = fmean(ys)
+    a = [[sum(u * v for u, v in zip(left, right)) + (40 if i == j else 0)
+          for j, right in enumerate(cols)] for i, left in enumerate(cols)]
+    b = [sum(u * (v - intercept) for u, v in zip(col, ys)) for col in cols]
+    weights = solve(a, b)
+    now = features(rows, len(rows) - 1)
+    contributions = [w * v for w, v in zip(weights, standardize(now))]
+    top = sorted(range(len(FACTORS)), key=lambda i: abs(contributions[i]), reverse=True)[:2]
+    drivers = [{"name": FACTORS[i], "bp": round(contributions[i] * 10000, 2)} for i in top]
+    return {"score_bp": round((intercept + sum(contributions)) * 10000, 2),
+            "days": len(xs), "volatility": round(now[4] * 100, 3), "drivers": drivers,
+            "start": rows[-len(xs) - 2]["date"], "end": rows[-1]["date"]}
+
+
+def plan(series, quotes, account, date):
+    held = {p["code"]: p["qty"] for p in account["positions"]}
+    items = []
+    for code in POOL:
+        bars = [b for b in series.get(code, []) if b["date"] <= date]
+        q = quotes.get(code)
+        pos = held.get(code, 0)
+        item = {"code": code, "name": q["name"] if q else code, "qty": pos, "target": pos,
+                "score_bp": None, "reason": "缺少同日完整行情，保留原状"}
+        items.append(item)
+        if not q or not bars or bars[-1]["date"] != date or q["asof"][:10] != date:
+            continue
+        close = bars[-1]["close"]
+        if min(close, q["price"], bars[-1]["volume"]) <= 0 or abs(q["price"] - close) > .011:
+            item["reason"] = "收盘数据不一致或无成交，保留原状"
+            continue
+        if len(bars) < 102 or not all(b["open"] > 0 and b["close"] > 0 for b in bars):
+            item["reason"] = "有效历史不足，暂不评分"
+            continue
+        item.update(score(bars), close=close)
+        item["target"] = 0
+    slots = max(0, 4 - sum(x["qty"] > 0 and x["score_bp"] is None for x in items))
+    for item in sorted((x for x in items if x["score_bp"] is not None),
+                       key=lambda x: -x["score_bp"]):
+        if item["score_bp"] <= 10:
+            item["reason"] = "模型分值未超过实验门槛 10 bp"
+        elif item["volatility"] > 4:
+            item["reason"] = "近 20 日波动超过实验上限"
+        elif slots <= 0:
+            item["reason"] = "本轮模拟名额已满"
+        else:
+            quantity = int(account["total"] * .20 / (100 * item["close"])) * 100
+            if quantity:
+                item["target"] = quantity
+                slots -= 1
+                item["reason"] = "分值进入可用名额，按模拟资产的 20% 取整手"
+            else:
+                item["reason"] = "一手金额超过模拟单只预算"
+    for item in items:
+        item["delta"] = item["target"] - item["qty"]
+    return {"date": date, "version": VERSION, "items": items}
