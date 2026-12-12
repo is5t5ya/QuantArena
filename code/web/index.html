@@ -47,7 +47,7 @@
       <div class="values" id="quote-data"></div>
       <div class="row between toolbar">
         <div id="modes" class="tabs" role="group" aria-label="图表周期">
-          <button data-mode="minute">分时</button><button data-mode="day" aria-pressed="true">日 K</button>
+          <button data-mode="minute">分时</button><button data-mode="hour">60 分 K</button><button data-mode="day" aria-pressed="true">日 K</button>
           <button data-mode="week">周 K</button><button data-mode="month">月 K</button>
         </div>
         <div id="scale" class="row"><span id="basis" class="subtle">不复权</span>
@@ -90,7 +90,7 @@
 </dialog>
 <dialog id="about">
  <div class="row between"><h2>运行说明</h2><button class="icon close" aria-label="关闭说明">×</button></div>
- <h3>数据与时钟</h3><p>按北京时间显示源更新时间。交易时段约每 10 秒轮询报价，每 30 秒左右更新分钟线。分时仅展示常规时段，日线不复权。报价并非交易所逐笔行情。休市与数据中断时，以显示日期为准。</p>
+ <h3>数据与时钟</h3><p>交易时段，前台图表约每 5 秒查询所选股票，模拟账户约每 10 秒获取批量报价。以北京时间的源更新时间为准，公开行情可能延迟。60 分 K 标注时段结束时间，未收线的价格、成交量为暂估，午休期间不生成新柱。无小时数据的旧档案不会补入最新行情。</p>
  <h3>两个模拟账户</h3><p>初始资金各 10 万元，分别记账。手动委托不会影响 Agent。撮合采用 60 秒内同一时段的有效行情，触及普通主板涨跌停不撮合。买入按整手，遵循普通股票当日买入当日不可卖。未模拟滑点、排队、真实税费和分红除权。</p>
  <h3>本地 Agent</h3><p>固定样本池与个人自选分开。程序用六个量价特征做滚动岭回归，模型分值用于比较实验，不代表确定收益或胜率。1 bp 等于 0.01 个百分点。当前未使用新闻或大语言模型。</p>
  <p>本地服务在运行时，收盘后检查数据，生成下一交易时段的模拟计划，保存一次日终档案。档案同时记录生成时刻与行情日期，不追补停机期间的历史成交。</p>

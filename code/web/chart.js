@@ -20,9 +20,24 @@
     return day.toISOString().slice(0, 10);
   }
 
-  function candles(daily, mode, trades) {
+  // The feed labels a 60-minute candle by its session end, not by a clock hour.
+  function hourEnd(time) {
+    const t = time.length === 5 ? time + ':00' : time;
+    if (t >= '09:30:00' && t <= '11:30:00') return t <= '10:30:00' ? '10:30' : '11:30';
+    if (t >= '13:00:00' && t <= '15:00:00') return t <= '14:00:00' ? '14:00' : '15:00';
+    return null;
+  }
+
+  const hourStamp = bar => bar.date + ' ' + bar.time;
+
+  function candles(series, mode, trades) {
     const grouped = new Map();
-    for (const d of daily) {
+    for (const d of series) {
+      if (mode === 'hour') {
+        // Corrections to a partial candle replace it; do not add its volume twice.
+        grouped.set(hourStamp(d), { ...d, startDate: d.date, fills: [] });
+        continue;
+      }
       const key = groupKey(d.date, mode);
       const bar = grouped.get(key);
       if (!bar) grouped.set(key, { ...d, startDate: d.date, fills: [] });
@@ -34,7 +49,10 @@
         bar.date = d.date;
       }
     }
-    for (const f of trades) grouped.get(groupKey(f.date, mode))?.fills.push(f);
+    for (const f of trades) {
+      const key = mode === 'hour' ? f.date + ' ' + hourEnd(f.time) : groupKey(f.date, mode);
+      grouped.get(key)?.fills.push(f);
+    }
     const bars = [...grouped.values()];
     bars.forEach((bar, i) => {
       bar.prev = bars[i - 1]?.close ?? bar.prev ?? null;
@@ -92,15 +110,18 @@
       this.resize.observe(container);
     }
 
-    update({ mode = 'day', daily, intraday, quote, fills, period = 60, cost = null }) {
+    update({ mode = 'day', daily, intraday, hourly, quote, fills, period = 60, cost = null }) {
       const minute = mode === 'minute';
+      const hour = mode === 'hour';
       const key = [quote?.code, mode, period, minute ? intraday?.date : ''].join('|');
       const changed = key !== this.key;
       const pinned = this.start + this.count >= this.bars.length;
-      const anchor = this.bars[this.start]?.date;
-      const trades = (fills || []).filter(f => f.date && (!minute || f.time) && (!f.code || f.code === quote?.code));
+      const anchor = this.bars[this.start];
+      const hovered = this.bars[this.cursor];
+      const trades = (fills || []).filter(f => f.date && (!(minute || hour) || f.time) && (!f.code || f.code === quote?.code));
       const oldLength = this.bars.length;
-      this.bars = minute ? minuteBars(intraday, quote, trades) : candles(daily || [], mode, trades);
+      const series = hour ? hourly : daily;
+      this.bars = minute ? minuteBars(intraday, quote, trades) : candles(series || [], mode, trades);
       this.minute = minute;
       this.mode = mode;
       this.key = key;
@@ -115,9 +136,18 @@
       }
       this.count = Math.min(this.count, this.bars.length);
       const maxStart = this.bars.length - this.count;
-      const idx = minute ? this.start : this.bars.findIndex(b => b.date === anchor);
-      this.start = pinned ? maxStart : clamp(idx, 0, maxStart);
-      if (this.cursor !== null) this.select(this.cursor, this.cursorY, true);
+      if (pinned) this.start = maxStart;
+      else if (hour) {
+        const firstStamp = hourStamp(anchor);
+        const idx = this.bars.findIndex(b => hourStamp(b) >= firstStamp);
+        this.start = idx < 0 ? maxStart : Math.min(idx, maxStart);
+      } else if (!minute) this.start = clamp(this.bars.findIndex(b => b.date === anchor.date), 0, maxStart);
+      if (hour && hovered) {
+        // A rolling response can drop a bar at the left while adding one at the right.
+        const index = this.bars.findIndex(b => b.date === hovered.date && b.time === hovered.time);
+        const visible = index >= this.start && index < this.start + this.count;
+        this.select(visible ? index : null, this.cursorY, true);
+      } else if (this.cursor !== null) this.select(this.cursor, this.cursorY, true);
       else this.draw();
     }
 
@@ -280,10 +310,11 @@
       const scaleBars = shown.length ? shown : this.bars.filter(Boolean);
       if (!scaleBars.length) {
         this.width = 0;
-        text(this.minute ? '暂无当日分时数据' : '暂无 K 线数据', w / 2, h / 2, TEXT, 'center');
+        text(this.minute ? '暂无当日分时数据' : this.mode === 'hour' ? '暂无 60 分钟 K 线数据' : '暂无 K 线数据', w / 2, h / 2, TEXT, 'center');
         return;
       }
       const minute = this.minute;
+      const hour = this.mode === 'hour';
       const last = shown.at(-1);
       const active = this.bars[this.cursor];
       const selected = active || last;
@@ -331,6 +362,15 @@
       if (minute && this.count === 242) {
         ticks.push([0, '09:30'], [120.5, '11:30/13:00'], [241, '15:00']);
         if (this.width > 360) ticks.push([60, '10:30'], [181, '14:00']);
+      } else if (hour) {
+        const oneDay = slice[0].date === last.date && step >= 53;
+        const spacing = measure('12/31 15:00') + 22;
+        const n = oneDay ? slice.length : Math.min(slice.length, Math.max(1, Math.floor(this.width / spacing)));
+        for (let j = 0; j < n; j++) {
+          const i = n === 1 ? slice.length - 1 : Math.round(j * (slice.length - 1) / (n - 1));
+          const prefix = oneDay && j ? '' : slice[i].date.slice(5).replace('-', '/') + ' ';
+          ticks.push([i, prefix + slice[i].time]);
+        }
       } else {
         const n = Math.min(slice.length, Math.max(2, Math.floor(this.width / (minute ? 80 : 98)) + 1));
         for (let j = 0; j < n; j++) {
@@ -346,7 +386,7 @@
           }
         }
       }
-      const stamp = active ? (minute ? active.time : active.date) : '';
+      const stamp = active ? (minute ? active.time : hour ? hourStamp(active) : active.date) : '';
       const stampWidth = measure(stamp) + 14;
       const stampX = active ? clamp(x(this.cursor - this.start) - stampWidth / 2, 0, w - stampWidth) : 0;
       for (const [i, label] of ticks) {
@@ -386,6 +426,10 @@
       ctx.rect(left, top - 4, this.width, base - top + 4);
       ctx.clip();
       const bodyWidth = Math.min(25, Math.max(.8, step * (minute ? .84 : .66)));
+      if (hour && last?.provisional) {
+        const shade = Math.min(step, bodyWidth + 10);
+        box(x(slice.length - 1) - shade / 2, top, shade, bottom - top, '#266bd710');
+      }
       const curve = (key, color, width, fill = false) => {
         let begin = -1;
         const finish = end => {
@@ -500,7 +544,11 @@
         text(str, lx, 11, swatch ? INK : color);
         lx += measure(str) + gap;
       }
-      text('成交量  ' + displayVolume(selected?.volume) + ' ' + unit, left, bottom + 13, TEXT);
+      const volumeLabel = '成交量  ' + displayVolume(selected?.volume) + ' ' + unit;
+      text(volumeLabel, left, bottom + 13, TEXT);
+      if (hour && selected?.provisional) {
+        text('暂估', left + measure(volumeLabel) + 10, bottom + 13, PRICE);
+      }
       if (!shown.length) text('此时段无分时数据', (left + right) / 2, (top + bottom) / 2 - 12, TEXT, 'center');
 
       if (active) {

@@ -13,28 +13,65 @@ from main import Handler, Service, ThreadingHTTPServer
 from test_cycle import FakeFeed, FRIDAY, MONDAY, SYMBOL
 
 
+class BrowserFeed(FakeFeed):
+    def __init__(self):
+        super().__init__()
+        self.hour_reads = 0
+
+    def intraday(self, code):
+        line = super().intraday(code)
+        line["points"][-1]["time"] = self.data[code]["asof"][11:16]
+        return line
+
+    def hourly(self, code, limit=240):
+        self.hour_reads += 1
+        # 按每段收线时刻标记。当天未结束的第一根 K 线也标记为 10:30。
+        bars = [
+            {**row, "time": end, "volume": row["volume"] // 4}
+            for row in self.rows[code][-limit // 4 - 1:]
+            for end in ("10:30", "11:30", "14:00", "15:00")
+        ]
+        q = self.data[code]
+        if q["asof"][:10] > bars[-1]["date"]:
+            bars.append(dict(date=q["asof"][:10], time="10:30", open=q["open"],
+                             close=q["price"], high=q["high"], low=q["low"],
+                             volume=q["volume"], source="测试"))
+        return bars[-limit:]
+
+
+class BrowserService(Service):
+    def get_archive(self, day):
+        saved = super().get_archive(day)
+        # 读取旧版日终档案，验证小时 K 缺失时不会尝试请求当天行情。
+        saved.pop("hourly", None)
+        return saved
+
+
 class TestHandler(Handler):
     def dispatch(self):
         if self.path=="/api/fixture":
-            return self.send_body(200,{"fixture":True})
+            return self.send_body(200,{"fixture":True,"hour_reads":self.server.service.feed.hour_reads})
+        if self.command=="POST" and self.path=="/api/fixture/lunch":
+            self.server.clock.return_value = MONDAY + timedelta(hours=3)
+            return self.send_body(200,{"session":"午间休市"})
         super().dispatch()
 
 
 def run():
-    feed=FakeFeed()
+    feed=BrowserFeed()
     feed.data["600001"]={**feed.data[SYMBOL],"code":"600001","name":"样本校验"}
     feed.rows["600001"]=feed.rows[SYMBOL]
     with TemporaryDirectory(dir=HERE) as d, patch("service.now_cn",return_value=FRIDAY) as clock:
-        app=Service(d,feed)
+        app=BrowserService(d,feed)
         app.refresh()
         app.after_close()
         for i in range(7):
             clock.return_value=MONDAY+timedelta(minutes=i)
             feed.update(clock.return_value, .01*i)
             app.refresh()
-        clock.return_value=MONDAY+timedelta(hours=3)
         with ThreadingHTTPServer(("127.0.0.1",18787),TestHandler) as server:
             server.service=app
+            server.clock=clock
             thread=threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()
             try:

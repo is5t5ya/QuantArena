@@ -20,6 +20,8 @@ python -B main.py
 
 Open [the dashboard](http://127.0.0.1:8787/). On Windows you can also double-click `launch.pyw`. Keep the service running to capture intraday observations. Use `--home` to choose a local data directory. A normal clone uses `.local/`. A folder named `repo` uses its parent directory by default.
 
+Select **60 分 K** to view hourly candles. During market hours the visible dashboard checks the selected symbol roughly every five seconds. Each candle is labeled by its scheduled end in Beijing time. The current candle is provisional and the feed can lag. These extra chart quotes do not trigger simulated fills.
+
 The engine records its plans separately from fills. It only simulates whole orders using fresh quotes during the modeled continuous trading windows. It does not simulate queue priority, slippage, complete fee schedules, dividends or a full holiday calendar. Data can be delayed. Use the results for research only. The MIT license covers the code. Third-party market data is subject to its providers' terms.
 
 ## Offline tests

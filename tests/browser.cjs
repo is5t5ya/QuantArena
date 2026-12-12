@@ -38,6 +38,77 @@ const url=isolated?'http://127.0.0.1:18787/':'http://127.0.0.1:8787/';
   console.log('intraday',await txt('hover'));
   assert.match(await txt('hover'),/分钟量/);
   await screen('intraday');
+  if(isolated){
+   const fixture=async()=> (await page.request.get(url+'api/fixture')).json();
+   assert.equal((await fixture()).fixture,true);
+   const live=[],archived=[];
+   const hourRoute=u=>u.pathname==='/api/chart'&&u.searchParams.get('period')==='hour';
+   await page.route(hourRoute,async route=>{
+    const requestURL=new URL(route.request().url());
+    const called=Date.now();
+    const response=await route.fetch();
+    const data=await response.json();
+    if(requestURL.searchParams.has('date')){
+     archived.push({day:requestURL.searchParams.get('date'),data});
+    }else{
+     // 行情源返回同一时段的更新，保留原时标，并同步这一根的最高价和报价。
+     const tail=data.hourly?.at(-1);
+     if(live.length&&tail){
+      tail.close=Number((tail.close+.11).toFixed(2));
+      tail.high=Math.max(tail.high,tail.close);
+      if(data.quote)Object.assign(data.quote,{price:tail.close,high:tail.high});
+     }
+     live.push({called,data});
+    }
+    await route.fulfill({response,json:data});
+   });
+   await click('[data-mode="hour"]');
+   const stamp='2026-12-14 10:30';
+   await page.locator('#hover').filter({hasText:stamp}).waitFor();
+   assert.match(await txt('origin'),/60\s*分钟/);
+   assert.match(await txt('basis'),/5\s*秒/);
+   const first=live[0].data;
+   assert.ok(first.active&&first.live);
+   const tail=first.hourly.at(-1);
+   assert.equal(tail.date+' '+tail.time,stamp);
+   assert.ok((await txt('hover')).includes(tail.close.toFixed(2)));
+   const nextPrice=(tail.close+.11).toFixed(2);
+   // 不点击刷新，等待约 5 秒轮询主动带来新价格。
+   await page.waitForFunction(price=>document.getElementById('hover').textContent.includes(price),
+                              nextPrice,{timeout:9500});
+   const elapsed=live[1].called-live[0].called;
+   assert.ok(elapsed>=3500&&elapsed<=9000,'60 分钟 K 轮询间隔 '+elapsed+' ms');
+   assert.ok((await txt('hover')).includes(stamp));
+   const chartBars=await page.evaluate(()=>graph.bars.map(b=>[b.date+' '+b.time,b.close]));
+   assert.equal(chartBars.length,first.hourly.length);
+   assert.deepEqual(chartBars.filter(([key])=>key===stamp),[[stamp,Number(nextPrice)]]);
+   console.log('hourly',stamp,tail.close,'->',nextPrice,elapsed+' ms');
+   await screen('hourly');
+   for(const width of [390,320]){
+    await page.setViewportSize({width,height:850});
+    await page.waitForFunction(w=>document.documentElement.scrollWidth===w,width);
+    assert.ok((await graph.boundingBox()).width>200);
+    assert.ok((await txt('hover')).includes(stamp));
+    if(width===390)await screen('hourly-mobile');
+   }
+   await page.setViewportSize({width:1440,height:1000});
+   const beforeArchive=live.length, feedReads=(await fixture()).hour_reads;
+   await page.locator('#history').selectOption({index:1});
+   await page.waitForFunction(()=>document.getElementById('order').disabled);
+   await page.locator('#loading').filter({hasText:/缺|未|无|没有/}).waitFor();
+   assert.match((await txt('loading'))+' '+(await txt('origin')),/60\s*分钟|小时/);
+   assert.equal(archived[0].day,'2026-12-11');
+   assert.equal(archived[0].data.hourly?.length||0,0);
+   assert.doesNotMatch(await txt('hover'),/2026-12-14/);
+   await page.waitForTimeout(5500);
+   assert.equal(live.length,beforeArchive,'回放期间禁止读取当日小时 K');
+   assert.equal((await fixture()).hour_reads,feedReads,'缺失归档不能回源取数');
+   await click('[data-mode="day"]');
+   assert.equal((await page.request.post(url+'api/fixture/lunch')).status(),200);
+   await click('#refresh');
+   await page.waitForFunction(()=>!document.getElementById('order').disabled);
+   await page.unroute(hourRoute);
+  }
   await click('[data-mode="week"]');await click('[data-mode="month"]');await click('[data-mode="day"]');
   await click('[data-symbol="000001"]');
   await page.locator('#loading').waitFor({state:'hidden'});
