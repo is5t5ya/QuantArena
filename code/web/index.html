@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light"><title>量化工作台 · 沪深 A 股</title>
+  <link rel="icon" href="data:,"><link href="/style.css" rel="stylesheet">
+  <script defer src="/chart.js"></script><script defer src="/app.js"></script>
+</head>
+<body>
+<header class="top"><div class="wrap row between">
+  <div class="row brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><h1>量化工作台</h1><span class="badge">A 股模拟</span></div>
+  <div class="row tools"><span class="status" id="session">正在连接</span>
+    <select aria-label="查看日终档案" id="history"><option value="">最新行情</option></select>
+    <button id="refresh"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>刷新</button>
+    <button id="help" class="icon" title="运行说明" aria-label="运行说明">?</button>
+  </div>
+</div></header>
+<main class="wrap">
+  <div id="notice" role="status" hidden></div>
+  <section class="summary panel">
+    <div class="row between">
+      <div class="switch" id="books"><button data-account="agent" aria-pressed="true">Agent 模拟</button><button data-account="manual" aria-pressed="false">手动模拟</button></div>
+      <div class="row"><span class="subtle" id="valuation"></span><button id="order" class="primary">模拟委托</button></div>
+    </div>
+    <div class="figures">
+      <div><span>总资产（元）</span><strong id="total">—</strong></div>
+      <div><span>当日盈亏</span><strong id="today">—</strong></div>
+      <div><span>累计收益率</span><strong id="yield">—</strong></div>
+      <div><span>可用资金</span><strong id="cash">—</strong></div>
+      <div><span>持仓市值</span><strong id="value">—</strong></div>
+      <div><span>仓位</span><strong id="exposure">—</strong></div>
+    </div>
+  </section>
+  <div class="layout">
+    <aside class="watch panel">
+      <div class="row between space"><h2>自选股 <small id="count"></small></h2><button class="plain" id="edit">管理</button></div>
+      <form id="add"><input id="symbol" aria-label="沪深主板六位代码" inputmode="numeric" placeholder="输入沪深主板代码" maxlength="6" pattern="[0-9]{6}" required><button type="submit" aria-label="添加自选股">＋ 添加</button></form>
+      <div class="stockhdr"><span>名称 / 代码</span><span>最新价</span><span id="change-label">涨跌幅</span></div>
+      <div class="stocklist" id="stocks"></div>
+      <div class="bottom-note" id="breadth"></div>
+    </aside>
+    <section class="panel graph">
+      <div class="row between quote">
+        <div class="row quote-left"><h2 id="name">正在读取</h2><span id="code"></span><b id="price">—</b><span id="change"></span></div>
+        <span class="subtle" id="asof"></span>
+      </div>
+      <div class="values" id="quote-data"></div>
+      <div class="row between toolbar">
+        <div id="modes" class="tabs" role="group" aria-label="图表周期">
+          <button data-mode="minute">分时</button><button data-mode="day" aria-pressed="true">日 K</button>
+          <button data-mode="week">周 K</button><button data-mode="month">月 K</button>
+        </div>
+        <div id="scale" class="row"><span id="basis" class="subtle">不复权</span>
+          <button id="minus" class="icon" aria-label="缩小">−</button>
+          <button id="plus" class="icon" aria-label="放大">＋</button>
+          <button id="reset">复位</button>
+        </div>
+      </div>
+      <div class="values hover" id="hover"></div>
+      <div class="plotbox"><div id="chart"></div><span id="loading">加载日 K 与分时数据…</span></div>
+      <div class="row between info"><span id="origin">—</span><span id="hint">滚轮缩放 · 拖动查看 · 双击复位</span></div>
+    </section>
+  </div>
+  <section class="panel review">
+    <div class="row between review-head">
+      <div class="tabs" id="tabs" role="group" aria-label="账户明细">
+        <button data-tab="plan" aria-pressed="true">Agent 计划</button>
+        <button data-tab="equity">盈亏曲线</button>
+        <button data-tab="positions">持仓</button>
+        <button data-tab="orders">委托 <span id="pending"></span></button>
+        <button data-tab="fills">成交</button>
+      </div>
+      <span class="subtle" id="version"></span>
+    </div>
+    <div id="details"></div>
+  </section>
+  <footer><span>沪深主板 · 北京时间 · 数据可能延迟</span><span id="update"></span><span>仅本机模拟，不接券商</span></footer>
+</main>
+<dialog id="ticket">
+  <form id="ticketform">
+    <div class="row between"><h2>手动模拟委托</h2><button type="button" class="icon close" aria-label="关闭">×</button></div>
+    <div class="row between" id="ticket-stock"></div>
+    <div class="switch" id="sides"><button type="button" data-side="buy" aria-pressed="true">模拟买入</button><button type="button" data-side="sell">模拟卖出</button></div>
+    <label for="qty">委托数量（股）</label><input id="qty" type="number" value="100" min="100" max="1000000" step="100" required>
+    <div id="estimate"></div>
+    <p>单边示例费用 0.05%。仅在连续竞价时段按有效快照整笔模拟成交。休市委托将排队，成交价可能不同，可在手动账户撤销。</p>
+    <p class="err" role="alert" id="ticket-err"></p>
+    <button class="primary" id="submit-order" type="submit">确认模拟委托</button>
+  </form>
+</dialog>
+<dialog id="about">
+ <div class="row between"><h2>运行说明</h2><button class="icon close" aria-label="关闭说明">×</button></div>
+ <h3>数据与时钟</h3><p>按北京时间显示源更新时间。交易时段约每 10 秒轮询报价，每 30 秒左右更新分钟线。分时仅展示常规时段，日线不复权。报价并非交易所逐笔行情。休市与数据中断时，以显示日期为准。</p>
+ <h3>两个模拟账户</h3><p>初始资金各 10 万元，分别记账。手动委托不会影响 Agent。撮合采用 60 秒内同一时段的有效行情，触及普通主板涨跌停不撮合。买入按整手，遵循普通股票当日买入当日不可卖。未模拟滑点、排队、真实税费和分红除权。</p>
+ <h3>本地 Agent</h3><p>固定样本池与个人自选分开。程序用六个量价特征做滚动岭回归，模型分值用于比较实验，不代表确定收益或胜率。1 bp 等于 0.01 个百分点。当前未使用新闻或大语言模型。</p>
+ <p>本地服务在运行时，收盘后检查数据，生成下一交易时段的模拟计划，保存一次日终档案。档案同时记录生成时刻与行情日期，不追补停机期间的历史成交。</p>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
