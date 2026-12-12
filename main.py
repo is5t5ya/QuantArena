@@ -53,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
             if route=="/api/state":
                 return self.send_body(200,service.state(day))
             if route=="/api/chart":
-                return self.send_body(200,service.chart(params.get("code",[""])[0],day))
+                return self.send_body(200,service.chart(params.get("code",[""])[0],day,params.get("period",[""])[0]))
         else:
             if self.headers.get("Origin") not in {None,"http://"+host} or self.headers.get_content_type()!="application/json" or self.headers.get("X-Local-App")!="aq":
                 return self.send_body(403,{"error":"仅支持本地页面操作"})

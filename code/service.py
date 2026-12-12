@@ -11,7 +11,7 @@ import time
 
 from agent.planner import POOL, plan
 from core.book import Book
-from markets import cn
+from markets import cn, live
 
 BJT = timezone(timedelta(hours=8))
 DEFAULTS = list(POOL)
@@ -82,7 +82,9 @@ class Service:
         for d in (self.raw, self.archive, self.runs):
             d.mkdir(exist_ok=True, parents=True)
         self.guard = RLock()
-        self.chart_lock = {i:Lock() for i in range(16)}
+        self.chart_lock = {(kind,i):Lock() for kind in ("hour","minute","daily","quote") for i in range(16)}
+        self.view_quotes = {}
+        self.partial_hours = {}
         self.kick = Event()
         self.books = {k:Book(str(self.runs / (k + ".sqlite3"))) for k in ("manual", "agent")}
         self.watch = load(self.raw / "watch.json", DEFAULTS.copy())
@@ -159,44 +161,107 @@ class Service:
     def cached(self, code, kind, ttl, fresh=False):
         path = self.raw / (code + "-" + kind + ".json")
         key = (code, kind)
-        with self.chart_lock[int(code)%16]:
+        with self.chart_lock[kind,int(code)%16]:
             old = load(path, None)
-            if old and not fresh and time.monotonic() - self.marks.get(key, -1e9) < ttl:
+            at = now_cn()
+            window = (at.date(),session(at)[0],live.hour_end(at.isoformat(" ")))
+            stamp, prev_window = self.marks.get(key,(-1e9,None))
+            if old and not fresh and prev_window == window and time.monotonic() - stamp < ttl:
                 return old, ""
             try:
-                result = self.feed.daily(code, 480) if kind=="daily" else self.feed.intraday(code)
+                if kind=="hour":
+                    result = self.feed.hourly(code, 240)
+                elif kind=="daily":
+                    result = self.feed.daily(code, 480)
+                else:
+                    result = self.feed.intraday(code)
                 if not result or (kind=="minute" and not result.get("points")):
                     raise ValueError("空行情")
-                def day(data):
-                    return data[-1]["date"] if kind=="daily" else data["date"]
-                if old and day(old)>day(result):
+                def last(data):
+                    if kind=="minute":
+                        return data["date"], data["points"][-1]["time"]
+                    return data[-1]["date"], data[-1].get("time","")
+                if old and last(old)>last(result):
                     raise ValueError("返回日期早于本地快照")
                 dump(path,result)
-                self.marks[key]=time.monotonic()
+                self.marks[key]=time.monotonic(),window
                 return result,""
             except Exception:
                 logging.warning("更新 %s %s 失败",code,kind,exc_info=True)
-                return old, ("日线" if kind=="daily" else "分时")+("使用本地缓存" if old else "暂不可用")
+                name={"hour":"60 分钟 K","daily":"日线","minute":"分时"}[kind]
+                return old, name+("使用本地缓存" if old else "暂不可用")
 
-    def chart(self, code, history=None):
+    def view_quote(self, code):
+        """仅供前台看盘。多标签共用短缓存，不触发模拟撮合或写入账户行情。"""
+        with self.chart_lock["quote",int(code)%16]:
+            stamp, quote = self.view_quotes.get(code,(-1e9,None))
+            with self.guard:
+                batch = self.q.get(code)
+            if batch and (not quote or batch["asof"] > quote["asof"]):
+                quote = batch
+            if time.monotonic()-stamp >= 4:
+                try:
+                    incoming = self.feed.quotes([code]).get(code)
+                    if (incoming and incoming.get("code")==code and live.fresh(incoming,now_cn())
+                            and (not quote or incoming["asof"] >= quote["asof"])):
+                        quote = incoming
+                except (cn.MarketDataError, OSError, ValueError):
+                    logging.warning("看盘报价刷新失败 %s",code)
+                stamp = time.monotonic()
+            self.view_quotes[code] = stamp, quote
+            return quote
+
+    def chart(self, code, history=None, period=""):
         valid(code)
+        if period not in ("", "hour", "standard"):
+            raise ValueError("未知图表周期")
         if history:
             snap = self.get_archive(history)
             if code not in snap["daily"]:
                 raise ValueError("该日未记录此标的")
+            if period=="hour":
+                return {"hourly":snap.get("hourly",{}).get(code,[]),"warnings":[]}
             return {"daily":snap["daily"][code],"intraday":snap["minute"].get(code),"warnings":[]}
         with self.guard:
             if code not in self.universe():
                 raise ValueError("请先添加到自选列表")
-        live = session(now_cn())[1]<=45
-        with ThreadPoolExecutor(2) as pool:
-            days = pool.submit(self.cached,code,"daily",180 if live else 1800)
-            mins = pool.submit(self.cached,code,"minute",25 if live else 300)
-            bars,w1 = days.result()
-            intraday,w2 = mins.result()
+        label, interval = session(now_cn())
+        trading = label in ("竞价时段","收盘集合竞价")
+        # 每次午休或收盘后立即重新核对收线结果，不让未完成柱留在长缓存里。
+        if period=="hour":
+            bars,w1 = self.cached(code,"hour",25 if interval<=45 else 300)
+            w2 = ""
+        else:
+            with ThreadPoolExecutor(2) as pool:
+                days = pool.submit(self.cached,code,"daily",180 if interval<=45 else 1800)
+                mins = pool.submit(self.cached,code,"minute",25 if interval<=45 else 300)
+                bars,w1 = days.result()
+                intraday,w2 = mins.result()
         with self.guard:
             quote = self.q.get(code)
-        return {"daily":effective_daily(bars or [],quote),"intraday":intraday,"warnings":[x for x in (w1,w2) if x]}
+        if trading and period:
+            quote = self.view_quote(code)
+        at = now_cn()
+        active = session(at)[0] in ("竞价时段","收盘集合竞价")
+        fresh = active and live.fresh(quote,at)
+        info = dict(quote=quote,active=active,live=fresh,warnings=[x for x in (w1,w2) if x])
+        if period=="hour":
+            bars = bars or []
+            if fresh:
+                with self.guard:
+                    previous = self.partial_hours.get(code)
+                    if previous and previous.get("asof","") > quote["asof"]:
+                        quote = info["quote"] = self.view_quotes[code][1]
+                    bars = live.hourly_tail(bars,quote,previous)
+                    if bars and bars[-1].get("provisional"):
+                        self.partial_hours[code] = bars[-1]
+            elif active and bars and bars[-1]["date"] == at.date().isoformat() and bars[-1]["time"] >= at.strftime("%H:%M"):
+                bars = bars[:-1]+[dict(bars[-1],provisional=True)]
+            return dict(info,hourly=bars)
+        if fresh and period:
+            intraday = live.minute_tail(intraday,quote)
+        daily = effective_daily(bars or [],quote) if not active or fresh else bars or []
+        return dict(info,daily=daily,intraday=intraday)
 
     def dates(self):
         return sorted([p.stem for p in self.archive.glob("????-??-??.json")],reverse=True)
@@ -279,16 +344,23 @@ class Service:
             def capture(c):
                 bars,warning=self.cached(c,"daily",0,True)
                 if warning or not bars or bars[-1]["date"]!=day:
-                    return c,None,None
+                    return c,None,None,None
                 intr,_=self.cached(c,"minute",90)
-                return c,bars,intr if intr and intr["date"]==day else None
-            series,minute={},{}
+                hours = None
+                if hasattr(self.feed,"hourly"):
+                    result,err = self.cached(c,"hour",0,True)
+                    if not err and result and (result[-1]["date"],result[-1]["time"]) == (day,"15:00"):
+                        hours = result
+                return c,bars,intr if intr and intr["date"]==day else None,hours
+            series,minute,hourly={},{},{}
             with ThreadPoolExecutor(4) as pool:
-                for c,bars,intr in pool.map(capture,quotes):
+                for c,bars,intr,hours in pool.map(capture,quotes):
                     if bars:
                         series[c]=bars
                     if intr:
                         minute[c]=intr
+                    if hours:
+                        hourly[c]=hours
             if not all(c in series for c in POOL):
                 logging.warning("日终数据缺失，稍后重试")
                 return
@@ -319,7 +391,7 @@ class Service:
                 dump(self.runs/day/"decision.json",result)
                 state=self.state()
                 state["quotes"]=quotes
-                dump(self.archive/(day+".json"),{"state":state,"daily":series,"minute":minute})
+                dump(self.archive/(day+".json"),{"state":state,"daily":series,"minute":minute,"hourly":hourly})
                 logging.info("已保存 %s 收盘快照",day)
         finally:
             self.busy=False

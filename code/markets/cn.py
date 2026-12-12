@@ -9,9 +9,11 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPException
 from urllib.request import ProxyHandler, build_opener
+from .live import hour_end
 
 _TENCENT = "腾讯自选股"
 _EAST = "东方财富"
+_SINA = "新浪财经"
 _CN = timezone(timedelta(hours=8))
 _T_BASE = "https://web.ifzq.gtimg.cn/appstock/app/"
 _E_BASE = "https://push2his.eastmoney.com/api/qt/stock/"
@@ -38,9 +40,9 @@ def _read(url):
         return response.read()
 
 
-def _request(primary, alternate, *args):
+def _request(primary, alternate, *args, backup_name=_EAST):
     failures = []
-    for name, loader in ((_TENCENT, primary), (_EAST, alternate)):
+    for name, loader in ((_TENCENT, primary), (backup_name, alternate)):
         try:
             result = loader(*args)
             if result:
@@ -152,6 +154,52 @@ def daily(code: str, limit: int = 240) -> list[dict]:
     if type(limit) is not int or not 1 <= limit <= 640:
         raise ValueError("日线数量应为 1 至 640")
     return _request(_qq_daily, _em_daily, _symbol(code), limit)
+
+
+def _hour_bars(rows, limit, source):
+    bars = []
+    for row in rows[-limit:]:
+        if source == _TENCENT:
+            if not re.fullmatch("[0-9]{12}", row[0]):
+                raise ValueError("时线时间格式异常")
+            stamp = datetime.strptime(row[0], "%Y%m%d%H%M")
+            op, close, high, low = map(_value, row[1:5])
+            volume = _shares(row[5])  # 腾讯 m60 返回每根的手数，可有小数。
+        else:
+            if not re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}(:[0-9]{2})?", row["day"]):
+                raise ValueError("时线时间格式异常")
+            stamp = datetime.fromisoformat(row["day"])
+            op, close, high, low = (_value(row[k]) for k in ("open", "close", "high", "low"))
+            volume = int(_value(row["volume"]))  # 新浪已是股。
+        day, end = stamp.date().isoformat(), hour_end(stamp.isoformat(" "))
+        if not end:
+            raise ValueError("时线时间不在常规交易时段")
+        if not 0 < low <= min(op, close) <= max(op, close) <= high:
+            raise ValueError("时线高低价不一致")
+        if bars and (day, end) <= (bars[-1]["date"], bars[-1]["time"]):
+            raise ValueError("时线重复或乱序")
+        bars.append(dict(date=day, time=end, open=op, high=high, low=low, close=close,
+                         volume=volume, source=source))
+    return bars
+
+
+def _qq_hourly(symbol, limit):
+    url = f"https://ifzq.gtimg.cn/appstock/app/kline/mkline?param={symbol},m60,,{limit}"
+    rows = json.loads(_read(url))["data"][symbol]["m60"]
+    return _hour_bars(rows, limit, _TENCENT)
+
+
+def _sina_hourly(symbol, limit):
+    url = ("https://quotes.sina.cn/cn/api/json_v2.php/CN_MarketDataService.getKLineData"
+           f"?symbol={symbol}&scale=60&ma=no&datalen={limit}")
+    return _hour_bars(json.loads(_read(url)), limit, _SINA)
+
+
+def hourly(code: str, limit: int = 240) -> list[dict]:
+    """不复权 60 分钟 K 线，time 是收线时刻。未到该时刻时，末根仍可能变化。"""
+    if type(limit) is not int or not 1 <= limit <= 640:
+        raise ValueError("时线数量应为 1 至 640")
+    return _request(_qq_hourly, _sina_hourly, _symbol(code), limit, backup_name=_SINA)
 
 
 def _regular(hm):

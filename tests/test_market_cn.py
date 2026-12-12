@@ -46,6 +46,55 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(rows[0]["low"],9.9)
 
     @patch.object(cn, "_read")
+    def test_hourly_times_per_bar_lots_and_limit(self, read):
+        rows = [
+            ["202501021500", "9.9", "10", "10", "9.9", "9"],
+            ["202501031030", "10", "10.1", "10.2", "9.9", "5.27", {}, "0.2"],
+            ["202501031130", "10.1", "10.2", "10.2", "10", "3.00"],
+            ["202501031400", "10.2", "10.3", "10.4", "10", "10.02"],
+            ["202501031500", "10.3", "10.2", "10.3", "10.1", "4"],
+        ]
+        read.return_value = body({"sh600036": {"m60": rows}})
+        bars = cn.hourly("600036", 4)
+        self.assertTrue(read.call_args.args[0].endswith("param=sh600036,m60,,4"))
+        self.assertEqual([r["time"] for r in bars], ["10:30", "11:30", "14:00", "15:00"])
+        self.assertEqual([r["volume"] for r in bars], [527, 300, 1002, 400])
+        self.assertEqual(bars[0], dict(date="2025-01-03", time="10:30", open=10,
+                         high=10.2, low=9.9, close=10.1, volume=527, source="腾讯自选股"))
+
+    @patch.object(cn, "_read")
+    def test_partial_hour_replaces_same_bucket_and_changes_at_boundary(self, read):
+        for minute, expected in (("0930", "10:30"), ("1005", "10:30"), ("1031", "11:30"),
+                                 ("1300", "14:00"), ("1359", "14:00"), ("1401", "15:00")):
+            with self.subTest(minute=minute):
+                row = ["20250103" + minute, "10", "10", "10", "10", "1"]
+                read.return_value = body({"sz000001": {"m60": [row]}})
+                self.assertEqual(cn.hourly("000001")[0]["time"], expected)
+
+    @patch.object(cn, "_read")
+    def test_invalid_hour_retries_whole_series_in_share_units(self, read):
+        fallback = json.dumps([dict(day="2025-01-03 14:02:05", open="10", high="10.2",
+                                    low="9.9", close="10.1", volume="523")]).encode()
+        for stamp in ("202501030959", "202501031060", "202501031230", "202501031530", "20250103130"):
+            with self.subTest(stamp=stamp):
+                qq = [["202501031030", "10", "10", "10", "10", "1"],
+                      [stamp, "10", "10", "10", "10", "2"]]
+                read.side_effect = [body({"sz000001": {"m60": qq}}), fallback]
+                result = cn.hourly("000001")
+                self.assertIn("symbol=sz000001&scale=60", read.call_args.args[0])
+                self.assertEqual(result, [dict(date="2025-01-03", time="15:00", open=10,
+                                 high=10.2, low=9.9, close=10.1, volume=523, source="新浪财经")])
+
+    @patch.object(cn, "_read")
+    def test_wrong_symbol_and_invalid_ohlc_never_produce_a_bar(self, read):
+        read.side_effect = [
+            body({"sz000002": {"m60": [["202501031030", "10", "10", "10", "10", "3"]]}}),
+            json.dumps([dict(day="2025-01-03 10:30:00", open="10", high="9",
+                             low="8", close="10.1", volume="123")]).encode()]
+        with self.assertRaisesRegex(cn.MarketDataError, "新浪财经"):
+            cn.hourly("000001")
+
+    @patch.object(cn, "_read")
     def test_intraday_regular_session_differences_not_cumulative(self, read):
         reads = {"date":"20250103","data":[
             "0930 10.10 10 10100","0931 10.30 20 20400","1130 10.30 20 20400",
@@ -105,9 +154,13 @@ class MarketTests(unittest.TestCase):
         for bad in ("sh600519","300750","000001,600036",None):
             with self.assertRaises(ValueError):
                 cn.intraday(bad)
+            with self.assertRaises(ValueError):
+                cn.hourly(bad)
         for limit in (0,-1,641,0.5):
             with self.assertRaises(ValueError):
                 cn.daily("000001",limit)
+            with self.assertRaises(ValueError):
+                cn.hourly("000001",limit)
         self.assertEqual(cn.quotes([]),{})
         read.assert_not_called()
 
