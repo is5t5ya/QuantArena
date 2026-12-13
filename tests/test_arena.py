@@ -10,8 +10,8 @@ from test_cycle import FRIDAY, DAY, MONDAY, SYMBOL, FakeFeed, TESTS, service
 from agent.arena import Arena
 from agent.committee import decide, panel
 from agent.replay import NAMES
-from agent.research import research, root, review_archive
-from core.files import load
+from agent.research import report_path, research, root, review_archive
+from core.files import dump, load
 
 
 class CommitteeTests(unittest.TestCase):
@@ -84,7 +84,16 @@ class ArenaTests(unittest.TestCase):
         self.assertEqual(after["forward"],restarted.view(DAY)["forward"])
         self.assertEqual(archived.read_bytes(),original)
         self.assertEqual(accounts,self.s.state()["accounts"])
-        self.assertEqual(load(self.folder/"history.json",None),self.report)
+        self.assertEqual(load(report_path(self.home, DAY), None), self.report)
+
+    def test_legacy_replay_is_preserved_and_never_used_for_v2(self):
+        legacy = self.folder/"history.json"
+        dump(legacy, {"version": "arena-v1", "status": "outdated"})
+        old = legacy.read_bytes()
+        self.assertEqual(self.report["replay_version"], "v2")
+        self.assertEqual(self.s.comparison(DAY)["replay_version"], "v2")
+        self.assertEqual(research(self.home, DAY), self.report)
+        self.assertEqual(legacy.read_bytes(), old)
 
     def test_intraday_first_start_never_backfills_a_trade(self):
         self.f.update(MONDAY)
@@ -121,7 +130,7 @@ class ArenaTests(unittest.TestCase):
             call.assert_called_once()
             self.assertEqual(self.s.comparison()["llm"],a)
         self.assertFalse((self.folder/"decision.json").exists())
-        self.assertEqual(load(self.folder/"history.json",None),self.report)
+        self.assertEqual(load(report_path(self.home, DAY), None), self.report)
 
     def test_invalid_day_is_rejected(self):
         with self.assertRaises(ValueError):
