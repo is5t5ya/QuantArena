@@ -6,7 +6,9 @@ QuantArena is a local paper-trading workbench for mainland Chinese A-share main-
 
 ![Watchlist and daily candlestick chart with synthetic data](docs/images/workbench.png)
 
-The screenshot uses synthetic data. The interface is in Chinese. The current agent is a rolling ridge regression model with six price and volume features. It uses no external language model or brokerage credentials.
+The screenshot uses synthetic data. The interface is in Chinese. The original agent is a rolling ridge regression model with six price and volume features. No brokerage credentials are needed.
+
+The [local arena](http://127.0.0.1:8787/?view=arena) compares ridge regression, independent voting, a rule-based challenge round and an equal-budget benchmark. It separates historical simulations from four forward paper accounts. Optional Codex reviews use anonymized derived metrics and cannot place orders or change allocations. See the [method and source notes](docs/Agent竞技场.md).
 
 ## Start locally
 

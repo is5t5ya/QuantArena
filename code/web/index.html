@@ -4,18 +4,22 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light"><title>量化工作台 · 沪深 A 股</title>
   <link rel="icon" href="data:,"><link href="/style.css" rel="stylesheet">
-  <script defer src="/chart.js"></script><script defer src="/app.js"></script>
+  <script defer src="/chart.js"></script><script defer src="/arena.js"></script><script defer src="/app.js"></script>
 </head>
 <body>
 <header class="top"><div class="wrap row between">
-  <div class="row brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><h1>量化工作台</h1><span class="badge">A 股模拟</span></div>
+  <div class="row brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><h1>QuantArena</h1><span class="badge">A 股模拟</span></div>
+  <nav class="switch" id="view-switch" aria-label="量化研究视图">
+    <button type="button" id="view-workbench" data-view="workbench" aria-controls="workbench" aria-pressed="true">行情工作台</button>
+    <button type="button" id="view-arena" data-view="arena" aria-controls="arena" aria-pressed="false">Agent 竞技场</button>
+  </nav>
   <div class="row tools"><span class="status" id="session">正在连接</span>
     <select aria-label="查看日终档案" id="history"><option value="">最新行情</option></select>
     <button id="refresh"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg>刷新</button>
     <button id="help" class="icon" title="运行说明" aria-label="运行说明">?</button>
   </div>
 </div></header>
-<main class="wrap">
+<main class="wrap" id="workbench">
   <div id="notice" role="status" hidden></div>
   <section class="summary panel">
     <div class="row between">
@@ -76,6 +80,75 @@
   </section>
   <footer><span>沪深主板 · 北京时间 · 数据可能延迟</span><span id="update"></span><span>仅本机模拟，不接券商</span></footer>
 </main>
+<main class="wrap" id="arena" hidden>
+  <div id="arena-loading" class="panel empty" role="status">
+    <p id="arena-message">正在载入策略对照…</p>
+    <button id="arena-retry" type="button" hidden>重新读取</button>
+  </div>
+  <div id="arena-content" hidden>
+    <div class="row between ar-title">
+      <div class="row"><h2>策略对照</h2><span class="badge">历史模拟</span><span id="arena-range"></span></div>
+      <span class="subtle" id="arena-scope"></span>
+    </div>
+    <div class="ar-comparison">
+      <section class="panel ar-chart">
+        <div class="row between"><h3>累计收益率</h3><time id="arena-day"></time></div>
+        <div id="arena-legend" class="ar-legend"></div>
+        <canvas id="arena-curve" tabindex="0" role="img" aria-label="各策略累计收益率，左右键逐日查看"></canvas>
+      </section>
+      <section class="panel ar-ranking">
+        <div class="row between"><h3>期末表现</h3><span class="subtle">按累计收益率排序</span></div>
+        <div class="table-wrap">
+          <table aria-label="历史模拟期末表现">
+            <thead><tr><th>策略</th><th>收益率</th><th>最大回撤</th><th>成交笔数</th><th>费用 / 元</th><th>资产 / 元</th></tr></thead>
+            <tbody id="arena-scores"></tbody>
+          </table>
+        </div>
+        <p class="explain">最大回撤按跌幅大小显示，数值越小，期间从高点回落越少。</p>
+      </section>
+    </div>
+    <section class="panel ar-board">
+      <div class="row between ar-board-head">
+        <div class="row">
+          <h2>标的评议</h2>
+          <select aria-label="选择评议标的" id="arena-symbol"></select>
+          <span id="arena-score" class="subtle"></span>
+        </div>
+        <span id="arena-auction" class="subtle"></span>
+      </div>
+      <div class="ar-columns">
+        <section class="ar-col">
+          <div class="row between"><h3>独立判断</h3><span class="subtle" id="arena-votes"></span></div>
+          <div id="arena-signals"></div>
+        </section>
+        <section class="ar-col">
+          <div class="row between ar-duel-head">
+            <h3>多空席位</h3>
+            <div class="switch" id="arena-rounds" role="group" aria-label="评议轮次">
+              <button type="button" data-round="views" aria-pressed="true">独立观点</button>
+              <button type="button" data-round="cross" aria-pressed="false">交叉质疑</button>
+            </div>
+          </div>
+          <div id="arena-duel" aria-live="polite"></div>
+        </section>
+        <section class="ar-col ar-outcome">
+          <h3>裁决与风控</h3>
+          <p id="arena-verdict" class="ar-verdict"></p>
+          <p id="arena-risk" class="ar-risk"></p>
+          <div id="arena-targets"></div>
+        </section>
+      </div>
+      <div id="arena-llm"></div>
+    </section>
+    <section class="panel ar-forward">
+      <div class="row between"><div class="row"><h2>样本外跟踪</h2><span class="badge">独立模拟账户</span></div>
+        <span class="subtle" id="arena-forward-date"></span>
+      </div>
+      <div id="arena-forward"></div>
+    </section>
+    <footer><span id="arena-version"></span><span>只读研究视图 · 不影响行情工作台的 Agent 和手动模拟账户</span></footer>
+  </div>
+</main>
 <dialog id="ticket">
   <form id="ticketform">
     <div class="row between"><h2>手动模拟委托</h2><button type="button" class="icon close" aria-label="关闭">×</button></div>
@@ -93,6 +166,7 @@
  <h3>数据与时钟</h3><p>交易时段，前台图表约每 5 秒查询所选股票，模拟账户约每 10 秒获取批量报价。以北京时间的源更新时间为准，公开行情可能延迟。60 分 K 标注时段结束时间，未收线的价格、成交量为暂估，午休期间不生成新柱。无小时数据的旧档案不会补入最新行情。</p>
  <h3>两个模拟账户</h3><p>初始资金各 10 万元，分别记账。手动委托不会影响 Agent。撮合采用 60 秒内同一时段的有效行情，触及普通主板涨跌停不撮合。买入按整手，遵循普通股票当日买入当日不可卖。未模拟滑点、排队、真实税费和分红除权。</p>
  <h3>本地 Agent</h3><p>固定样本池与个人自选分开。程序用六个量价特征做滚动岭回归，模型分值用于比较实验，不代表确定收益或胜率。1 bp 等于 0.01 个百分点。当前未使用新闻或大语言模型。</p>
+ <h3>Agent 竞技场</h3><p>历史模拟在相同区间比较四种策略。切换评议标的可查看独立观点、多空质疑和风控裁决。样本外账户从服务实际运行时起单独模拟。大模型复核仅作旁注，不改变策略或订单。</p>
  <p>本地服务在运行时，收盘后检查数据，生成下一交易时段的模拟计划，保存一次日终档案。档案同时记录生成时刻与行情日期，不追补停机期间的历史成交。</p>
 </dialog>
 <div id="toast" role="status" hidden></div>

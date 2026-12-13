@@ -65,10 +65,12 @@ def run():
         app=BrowserService(d,feed)
         app.refresh()
         app.after_close()
+        app.arena.advance(FRIDAY.date().isoformat(),feed.data,FRIDAY)
         for i in range(7):
             clock.return_value=MONDAY+timedelta(minutes=i)
             feed.update(clock.return_value, .01*i)
             app.refresh()
+            app.arena.advance(FRIDAY.date().isoformat(),feed.data,clock.return_value)
         with ThreadingHTTPServer(("127.0.0.1",18787),TestHandler) as server:
             server.service=app
             server.clock=clock

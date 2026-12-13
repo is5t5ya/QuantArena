@@ -140,6 +140,32 @@ const url=isolated?'http://127.0.0.1:18787/':'http://127.0.0.1:8787/';
    if(width===390)await screen('mobile');
    assert.equal(actual,width);
   }
+  if(isolated){
+    await page.setViewportSize({width:1440,height:1000});
+    await page.locator('#toast').waitFor({state:'hidden'});
+    await click('[data-view="arena"]');
+    await page.locator('#arena-content').waitFor();
+    assert.equal(await page.locator('#arena-scores tr').count(),4);
+    assert.equal(await page.locator('#arena-forward tbody tr').count(),4);
+    assert.equal(await page.locator('#arena-symbol option').count(),8);
+    await page.locator('#arena-symbol').selectOption('000001');
+    await click('[data-round="cross"]');
+    assert.match(await txt('arena-duel'),/质疑/);
+    await page.locator('#arena-curve').press('Home');
+    await screen('arena');
+    await page.locator('#history').selectOption({index:1});
+    await page.locator('#arena-scope').filter({hasText:'只读档案'}).waitFor();
+    assert.equal(await page.locator('#arena-forward tbody tr').count(),4);
+    for(const width of [900,390,320]){
+      await page.setViewportSize({width,height:840});
+      await page.waitForFunction(w=>document.documentElement.scrollWidth===w,width);
+      if(width===390)await screen('arena-mobile');
+    }
+    await click('#refresh');
+    await page.locator('#arena-scope').filter({hasText:'只读档案'}).waitFor({state:'hidden'});
+    await click('[data-view="workbench"]');
+    await page.locator('#chart canvas').waitFor();
+  }
   assert.deepEqual(errors,[]); console.log('browser tests passed');
  } finally {await br.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

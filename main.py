@@ -15,6 +15,7 @@ from service import Service, now_cn
 from markets.cn import MarketDataError
 
 STATIC = {"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
+          "/arena.js":("arena.js","text/javascript"),
           "/chart.js":("chart.js","text/javascript"),"/style.css":("style.css","text/css")}
 
 
@@ -52,6 +53,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_body(200,{"app":"agent-cn-local","now":now_cn().isoformat(" ")})
             if route=="/api/state":
                 return self.send_body(200,service.state(day))
+            if route=="/api/arena":
+                return self.send_body(200,service.comparison(day))
             if route=="/api/chart":
                 return self.send_body(200,service.chart(params.get("code",[""])[0],day,params.get("period",[""])[0]))
         else:

@@ -1,0 +1,310 @@
+// Historical replay and independent forward accounts. No order endpoints are used here.
+const Arena = (() => {
+  const id = name => document.getElementById('arena-' + name);
+  const colors = {ridge:'#7551cc', vote:'#c8790d', debate:'#225dcc', equal:'#078574'};
+  const labels = {ridge:'岭回归', vote:'独立投票', debate:'多空博弈', equal:'等权基准'};
+  const ink = key => colors[key] || '#65758c';
+  const name = s => esc(s.name || labels[s.id] || s.id);
+  const keyMark = key => '<i class="ar-mark ar-' + (Object.hasOwn(colors,key) ? key : 'other') + '"></i>';
+  const value = v => '<span class="' + color(v) + '">' + pct(v) + '</span>';
+  const compact = v => num(v,0);
+  let day = '', selected = '', round = 'views', data = null;
+  let request = 0, loading = false, nextRead = 0, timer, lastArchive;
+  let series = [], dates = [], hover = null, focus = null;
+
+  // Only one day can own the screen. Invalidate old requests on archive changes.
+  function status(message, retry = false) {
+    id('message').textContent = message;
+    id('retry').hidden = !retry;
+    id('loading').hidden = false;
+    id('content').hidden = true;
+  }
+
+  function close() {
+    clearTimeout(timer);
+    request++;
+    loading = false;
+    data = null;
+  }
+
+  function open(date, code) {
+    close();
+    day = date;
+    selected = selected || code;
+    lastArchive = undefined;
+    hover = focus = null;
+    status('正在读取策略对照…');
+    load();
+  }
+
+  function sync(date, latest) {
+    if (day !== date || day || document.hidden) return;
+    const advanced = latest && lastArchive && lastArchive !== latest;
+    lastArchive = latest;
+    if (!loading && (advanced || Date.now() >= nextRead)) load();
+  }
+
+  async function load() {
+    if (loading) return;
+    clearTimeout(timer);
+    const serial = ++request;
+    loading = true;
+    nextRead = Date.now() + 30000;
+    try {
+      const result = await api('arena' + (day ? '?date=' + encodeURIComponent(day) : ''));
+      if (serial !== request) return;
+      if (result.status === 'building') {
+        status(result.message || '正在计算各策略历史表现…');
+        timer = setTimeout(load,2000);
+        return;
+      }
+      if (result.status !== 'ready') {
+        status(result.message || '尚无可用的策略对照数据。', true);
+        return;
+      }
+      if (day && result.date !== day) {
+        status('返回的策略日期与所选档案不同，已停止展示。',true);
+        return;
+      }
+      const keep = data && result.date === data.date && result.created_at === data.created_at;
+      data = result;
+      id('loading').hidden = true;
+      id('content').hidden = false;
+      render(keep);
+    } catch (error) {
+      if (serial === request) status(errorText(error),true);
+    } finally {
+      if (serial === request) loading = false;
+    }
+  }
+
+  function render(keep) {
+    const {strategies, items, start, days, date, initial, created_at, version} = data;
+    if (!keep) hover = focus = null;
+    id('range').textContent = start + ' 至 ' + date + ' · ' + days + ' 个交易日';
+    id('scope').textContent = (day ? '只读档案 · ' : '') + '每组初始 ' + compact(initial) + ' 元 · 独立于工作台账户';
+    id('version').textContent = version + ' · 生成于 ' + created_at + '（北京时间）';
+    id('auction').textContent = '行情截至 ' + date + ' · 下一交易时段的模拟计划';
+    series = strategies.map(s => ({...s, points:new Map(s.curve.map(p=>[p.date,p.value]))}));
+    dates = [...new Set(strategies.flatMap(s=>s.curve.map(p=>p.date)))].sort();
+    if (hover >= dates.length) hover = null;
+    id('scores').innerHTML = [...strategies].sort((a,b)=>b.return_pct-a.return_pct).map(s=>
+      '<tr data-strategy="'+esc(s.id)+'"><td>'+keyMark(s.id)+name(s)+'</td><td>'+value(s.return_pct)+'</td>'+
+      '<td>'+num(s.max_drawdown_pct)+'%</td><td>'+compact(s.trades)+'</td><td>'+num(s.fees)+'</td><td>'+num(s.total)+'</td></tr>'
+    ).join('');
+    id('legend').innerHTML = series.map(s=>
+      '<button type="button" data-series="'+esc(s.id)+'" aria-pressed="'+(focus===s.id)+'" aria-label="突出显示'+name(s)+'">'+
+      keyMark(s.id)+name(s)+' <b></b></button>'
+    ).join('');
+    draw();
+    const picker = id('symbol');
+    if (!items.some(item=>item.code===selected)) selected = items[0]?.code || '';
+    picker.innerHTML = items.map(item=>'<option value="'+esc(item.code)+'">'+esc(item.name)+'  '+esc(item.code)+'</option>').join('');
+    picker.value = selected;
+    picker.disabled = !items.length;
+    renderItem();
+    renderForward();
+    // On narrow screens the last three cells wrap below the primary figures.
+    for (const table of document.querySelectorAll('#arena table')) {
+      const headings = table.tHead.rows[0].cells;
+      for (const cell of table.querySelectorAll('tbody td:nth-child(n+4)')) {
+        cell.dataset.label = headings[cell.cellIndex].textContent;
+      }
+    }
+  }
+
+  function renderForward() {
+    const rows = data.forward || [];
+    const stamp = data.forward_at?.slice(0,19).replace('T',' ');
+    id('forward-date').textContent = day ? (stamp || day) + ' 存档' :
+      (stamp ? '计划生成于 ' + stamp + ' · ' : '') + '按运行期间收到的报价模拟撮合';
+    if (!rows.length) {
+      id('forward').innerHTML = '<p class="ar-empty">'+(day?'此档案未留存样本外账户记录。':'暂未积累样本外账户记录。')+'</p>';
+      return;
+    }
+    id('forward').innerHTML = '<div class="table-wrap"><table aria-label="样本外独立模拟账户">'+
+      '<thead><tr><th>策略</th><th>总资产 / 元</th><th>累计收益率</th><th>待执行</th><th>已成交</th><th>估值状态</th></tr></thead><tbody>'+
+      rows.map(r=>'<tr><td>'+keyMark(r.id)+name(r)+'</td><td>'+num(r.total)+'</td><td>'+(r.fills>0?value(r.return_pct):'—')+
+        '</td><td>'+compact(r.pending)+'</td><td>'+compact(r.fills)+'</td><td>'+(r.stale?'估值报价滞后':r.fills?'已有模拟成交':r.pending?'等待模拟成交':'尚无成交')+'</td></tr>'
+      ).join('')+'</tbody></table></div><p class="explain">只记录实际运行期间的模拟成交，不回填历史。尚无成交时不展示收益率。</p>';
+  }
+
+  function renderItem() {
+    const item = data.items.find(x=>x.code===selected);
+    document.querySelector('#arena .ar-columns').hidden = !item;
+    if (!item) {
+      id('score').textContent = '暂无标的评议';
+      id('llm').hidden = true;
+      return;
+    }
+    const signals = item.signals || [];
+    const votes = n => signals.filter(s=>s.vote===n).length;
+    id('score').textContent = Number.isFinite(item.score_bp) ? '岭回归分值 ' + signed(item.score_bp) + ' bp' : '暂未评分';
+    const review = round==='cross' && Number.isFinite(item.confirmed) && signals.length;
+    id('votes').textContent = review ? '支持票 · 质疑前 ' + votes(1) + ' → 质疑后 ' + item.confirmed :
+      '支持 ' + votes(1) + ' · 中立 ' + votes(0) + ' · 反对 ' + votes(-1);
+    id('signals').innerHTML = signals.map(s=>{
+      const withdrawn = review && item.withdrawn?.includes(s.role);
+      const label = withdrawn ? '撤回' : s.vote>0?'支持':s.vote<0?'反对':'中立';
+      return '<div class="ar-signal"><strong>'+esc(s.role)+'</strong><span class="ar-vote '+
+        (withdrawn?'ar-withdrawn':color(s.vote))+'">'+label+'</span><span>'+esc(s.reason)+'</span></div>';
+    }).join('') || '<p class="ar-empty">暂无独立判断</p>';
+    renderDuel(item);
+    id('verdict').textContent = item.verdict || '未生成裁决';
+    id('risk').textContent = item.risk || '未提供风险说明';
+    id('targets').innerHTML = '<div class="ar-target-title">'+
+      (data.forward?.length?'各策略目标持股':'回测期末参考持股')+' <span>计划值 · 单位为股</span></div>'+
+      '<div class="ar-holdings">'+series.map(s=>'<div><span>'+keyMark(s.id)+name(s)+'</span><strong>'+
+      compact(item.targets?.[s.id])+'</strong></div>').join('')+'</div>';
+    const note = data.llm?.items?.find(x=>x.code===selected);
+    const aside = id('llm');
+    const expanded = aside.querySelector('details')?.open;
+    aside.hidden = false;
+    if (note) {
+      aside.innerHTML = '<details'+(expanded?' open':'')+'><summary>大模型独立复核 · '+esc(data.llm.engine)+
+        ' <span class="subtle">仅作旁注，不参与选股或下单</span></summary><div class="ar-note">'+
+        argument('多方',note.bull,'bull')+argument('空方',note.bear,'bear')+argument('复核意见',note.verdict,'cross')+
+        '</div></details>';
+    } else {
+      aside.textContent = data.llm ? '该标的暂无大模型复核记录。' : '本轮为本地规则评议，未附大模型复核意见。';
+    }
+  }
+
+  function argument(label, content, kind) {
+    return '<div class="ar-argument ar-'+kind+'"><b>'+label+'</b><p>'+esc(content || '暂无记录')+'</p></div>';
+  }
+
+  function renderDuel(item) {
+    choose('arena-rounds','round',round);
+    id('duel').innerHTML = round==='views' ?
+      argument('多方',item.bull,'bull')+argument('空方',item.bear,'bear') :
+      argument('交叉质疑',item.rebuttal,'cross');
+  }
+
+  // All curves use the same ordered set of trading dates. A missing observation
+  // breaks a line rather than inventing a return between observed sessions.
+  const canvas = id('curve');
+  let left, width;
+  function draw() {
+    if (!data || !canvas.clientWidth || !canvas.clientHeight) return;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const scale = devicePixelRatio || 1;
+    if (canvas.width !== Math.round(w * scale) || canvas.height !== Math.round(h * scale)) {
+      canvas.width = Math.round(w * scale);
+      canvas.height = Math.round(h * scale);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(scale,0,0,scale,0,0);
+    ctx.clearRect(0,0,w,h);
+    ctx.font = '12px "Segoe UI", Arial, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    const point = hover ?? dates.length-1;
+    const stamp = dates[point];
+    id('day').textContent = stamp || '';
+    id('legend').querySelectorAll('button').forEach((b,i)=>{
+      b.querySelector('b').textContent = pct(series[i].points.get(stamp));
+      b.setAttribute('aria-pressed',String(focus===series[i].id));
+      b.classList.toggle('muted-line',!!focus && focus!==series[i].id);
+    });
+    canvas.setAttribute('aria-label', (stamp || '') + ' 累计收益率，' +
+      series.map(s=>s.name+' '+pct(s.points.get(stamp))).join('，') + '。左右键逐日查看');
+    const values = series.flatMap(s=>[...s.points.values()]).filter(Number.isFinite);
+    if (!values.length) {
+      ctx.fillStyle='#65758c'; ctx.textAlign='center';
+      ctx.fillText('还没有可比较的完整收益记录',w/2,h/2);
+      return;
+    }
+    const hi = Math.max(0,...values), lo = Math.min(0,...values);
+    const raw = (hi-lo || 1)/4;
+    const power = 10 ** Math.floor(Math.log10(raw));
+    const interval = ([1,2,2.5,5,10].find(v=>v*power>=raw) || 10)*power;
+    const bottom = Math.floor(lo/interval), top = Math.ceil(hi/interval) || (lo ? 0 : 1);
+    let places = 0;
+    while(places<5 && Math.abs(Number(interval.toFixed(places))-interval)>1e-9) places++;
+    const tick = i=>(interval*i).toFixed(places)+'%';
+    left = Math.ceil(Math.max(ctx.measureText(tick(top)).width,ctx.measureText(tick(bottom)).width))+10;
+    width = w-left-9;
+    const x = i=>dates.length<2 ? left + width/2 : left + i/(dates.length-1)*width;
+    const y = v=>12+(top-v/interval)/(top-bottom)*(h-40);
+    function line(x1,y1,x2,y2,stroke) {
+      ctx.strokeStyle=stroke; ctx.lineWidth=1;
+      ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+    }
+    ctx.fillStyle='#647690';ctx.textAlign='right';
+    for(let k=bottom;k<=top;k++){
+      const yy=y(k*interval);
+      ctx.fillText(tick(k),left-9,yy);
+      line(left,yy,w-9,yy,k?'#e9eff6':'#b9c8db');
+    }
+    const ticks = Math.min(dates.length,Math.max(2,Math.floor(width/78)+1));
+    ctx.textAlign='center';
+    for(let i=0;i<ticks;i++){
+      const j=ticks===1 ? 0 : Math.round(i/(ticks-1)*(dates.length-1));
+      const xx=x(j);
+      if(i && i<ticks-1)line(xx,12,xx,h-28,'#f1f4f9');
+      ctx.fillText(dates[j].slice(5).replace('-','/'),Math.min(xx,w-19),h-10);
+    }
+    if(hover!==null){
+      ctx.setLineDash([3,4]);line(x(point),8,x(point),h-26,'#899db7');ctx.setLineDash([]);
+    }
+    const layers = [...series].sort((a,b)=>Number(a.id===(focus||'debate'))-Number(b.id===(focus||'debate')));
+    for(const s of layers){
+      const strong = s.id===(focus||'debate');
+      ctx.globalAlpha=focus && !strong ? .24 : 1;
+      ctx.strokeStyle=ctx.fillStyle=ink(s.id);
+      ctx.lineWidth=strong ? 2.6 : 1.7;
+      if(s.id==='equal')ctx.setLineDash([4,4]);
+      ctx.beginPath();
+      let joined=false;
+      dates.forEach((date,i)=>{
+        const v=s.points.get(date);
+        if(!Number.isFinite(v)){joined=false;return}
+        if(joined)ctx.lineTo(x(i),y(v));else ctx.moveTo(x(i),y(v));
+        joined=true;
+      });
+      ctx.stroke();ctx.setLineDash([]);
+      const v=s.points.get(stamp);
+      if(Number.isFinite(v)){
+        ctx.beginPath();ctx.arc(x(point),y(v),strong ? 4 : 3,0,Math.PI*2);
+        ctx.strokeStyle='white';ctx.lineWidth=1.5;ctx.fill();ctx.stroke();
+      }
+    }
+    ctx.globalAlpha=1;
+  }
+
+  function inspect(event){
+    if(!width || !dates.length)return;
+    const index = Math.max(0,Math.min(dates.length-1,Math.round((event.offsetX-left)/width*(dates.length-1))));
+    if(index!==hover){hover=index;draw()}
+  }
+  canvas.onpointerdown=canvas.onpointermove=inspect;
+  canvas.onpointerleave=e=>{if(e.pointerType!=='touch'){hover=null;draw()}};
+  canvas.onblur=()=>{hover=null;draw()};
+  canvas.onkeydown=e=>{
+    if(!dates.length)return;
+    const last=dates.length-1;
+    if(e.key==='ArrowLeft')hover=Math.max(0,(hover??last)-1);
+    else if(e.key==='ArrowRight')hover=Math.min(last,(hover??last)+1);
+    else if(e.key==='Home')hover=0;
+    else if(e.key==='End'||e.key==='Escape')hover=null;
+    else return;
+    e.preventDefault();draw();
+  };
+  new ResizeObserver(draw).observe(canvas);
+  id('legend').onclick=e=>{
+    const key=e.target.closest('[data-series]')?.dataset.series;
+    if(!key)return;
+    focus=focus===key?null:key;
+    draw();
+  };
+  id('symbol').onchange=e=>{selected=e.target.value;renderItem()};
+  id('rounds').onclick=e=>{
+    const value=e.target.closest('[data-round]')?.dataset.round;
+    if(!value)return;
+    round=value;renderItem();
+  };
+  id('retry').onclick=()=>open(day,selected);
+  return {open,sync,close};
+})();

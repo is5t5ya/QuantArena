@@ -16,6 +16,8 @@ let state=null,code=localStorage.getItem('aq.symbol')||'600036',mode=localStorag
     book='agent',tab='plan',historyDay='',editing=false,chartData=null,chartKey='',chartSerial=0,
     stateSerial=0,pollTimer,lastChart=0,toastTimer,side='buy',orderCode='',orderKey='',stopPolling=false;
 const graph=new MarketChart($('chart'),showPoint);
+const arenaVisible=()=>!$('arena').hidden;
+const requestedView=()=>new URLSearchParams(location.search).get('view')==='arena'||location.hash==='#arena'?'arena':'workbench';
 const account=()=>state?.accounts[book];
 const chartPeriod=()=>mode==='hour'?'hour':'standard';
 const currentKey=()=>[code,historyDay,chartPeriod()].join('|');
@@ -85,7 +87,7 @@ function renderChart(){
 }
 async function loadChart(force=false){
  const key=currentKey();
- if(!state||!code||requestKey===key||(!force&&document.hidden&&chartData&&chartKey===key))return;
+ if(arenaVisible()||!state||!code||requestKey===key||(!force&&document.hidden&&chartData&&chartKey===key))return;
  if(chartKey===key&&chartData&&!force&&(historyDay||
     (chartData.active===trading()&&Date.now()-lastChart<(trading()?9500:state.interval<=45?28000:240000)))){
    renderChart();return;
@@ -219,7 +221,7 @@ function renderEquity(){
  };
  canvas.onpointerleave=()=>paint(points.length-1);paint(points.length-1)
 }
-window.addEventListener('resize',()=>{if(tab==='equity'&&state)renderEquity()});
+window.addEventListener('resize',()=>{if(!arenaVisible()&&tab==='equity'&&state)renderEquity()});
 function select(c){
  if(!state)return;
  code=c;editing=false;
@@ -232,9 +234,13 @@ function paint(){
  $('history').innerHTML='<option value="">最新行情</option>'+dates.map(d=>'<option value="'+esc(d)+'">'+esc(d)+' 归档</option>').join('');
  $('history').value=historyDay;
  if(!state.quotes[code]&&!state.watch.includes(code))code=state.watch[0];
- set('session',archived?'日终回放':state.session,'status'+(!archived&&state.session==='竞价时段'?' live':''));
+ set('session',archived?'日终回放':arenaVisible()?'研究视图':state.session,'status'+(!archived&&!arenaVisible()&&state.session==='竞价时段'?' live':''));
  $('add').hidden=$('edit').hidden=archived;
  set('refresh',archived?'退出回放':'刷新');
+ if(arenaVisible()){
+   Arena.sync(historyDay,dates[0]);
+   return;
+ }
  warn(archived?'只读档案 · 行情所属日 '+historyDay+'，快照生成时间 '+state.now+'。':state.warning);
  set('update',archived?'日终档案 · 仅供回放':'账户行情 '+(state.updated||'等待连接')+' · '+(state.interval<60?state.interval+' 秒':num(state.interval/60,0)+' 分钟')+'轮询');
  renderStocks();renderLedger();renderDetails();loadChart();
@@ -255,8 +261,38 @@ async function poll(force=false){
    }
  }
 }
-$('refresh').onclick=()=>{if(historyDay){historyDay='';editing=false;poll()}else{lastChart=0;poll(true)}};
-$('history').onchange=e=>{historyDay=e.target.value;editing=false;poll()};
+function viewDay(date){
+ historyDay=date;editing=false;
+ if(arenaVisible())Arena.open(date,code);
+ poll();
+}
+function showView(view){
+ const arena=view==='arena';
+ if(arena&&$('ticket').open)$('ticket').close();
+ $('workbench').hidden=arena;$('arena').hidden=!arena;
+ choose('view-switch','view',view);
+ document.title=arena?'Agent 竞技场 · QuantArena':'量化工作台 · 沪深 A 股';
+ clearTimeout(chartTimer);chartSerial++;requestKey='';
+ if(arena)Arena.open(historyDay,code);
+ else Arena.close();
+ if(state)paint();
+}
+$('view-switch').onclick=e=>{
+ const view=e.target.closest('button')?.dataset.view;
+ if(!view||arenaVisible()===(view==='arena'))return;
+ const url=new URL(location.href);
+ if(view==='arena')url.searchParams.set('view','arena');
+ else url.searchParams.delete('view');
+ url.hash='';
+ history.pushState(null,'',url);
+ showView(view);
+};
+window.addEventListener('popstate',()=>showView(requestedView()));
+$('refresh').onclick=()=>{
+ if(historyDay||arenaVisible())viewDay('');
+ else{lastChart=0;poll(true)}
+};
+$('history').onchange=e=>viewDay(e.target.value);
 $('modes').onclick=e=>{const m=e.target.dataset.mode;if(!m)return;mode=m;localStorage.setItem('aq.mode',mode);renderChart();loadChart()};
 $('books').onclick=e=>{const b=e.target.dataset.account;if(!b||!state)return;book=b;tab=book==='agent'?'plan':'orders';renderLedger();renderDetails();renderChart()};
 $('tabs').onclick=e=>{const t=e.target.closest('button')?.dataset.tab;if(!t||!state)return;tab=t;renderDetails()};
@@ -297,13 +333,13 @@ function estimate(){
  choose('sides','side',side);set('ticket-err','');
 }
 $('order').onclick=()=>{
- if(historyDay||!stock())return;
+ if(arenaVisible()||historyDay||!stock())return;
  orderCode=code;orderKey=crypto.randomUUID();side='buy';$('qty').value=100;estimate();$('ticket').showModal()
 };
 $('qty').oninput=estimate;
 $('sides').onclick=e=>{if(e.target.dataset.side){side=e.target.dataset.side;estimate()}};
 $('ticketform').onsubmit=async e=>{
- e.preventDefault();if(historyDay)return;
+ e.preventDefault();if(arenaVisible()||historyDay)return;
  $('submit-order').disabled=true;
  try{
   const o=await api('manual/order',{side,code:orderCode,qty:Number($('qty').value),request_id:orderKey});
@@ -314,4 +350,5 @@ document.addEventListener('visibilitychange',()=>{
  clearTimeout(chartTimer);
  if(!document.hidden&&!historyDay){lastChart=0;poll()}
 });
+if(requestedView()==='arena')showView('arena');
 poll();
