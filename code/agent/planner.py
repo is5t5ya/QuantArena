@@ -1,6 +1,7 @@
 """可复算的日频基线。预测、风险限制和模拟账户执行分离。"""
 from statistics import fmean, pstdev
 from math import log
+from operator import mul
 
 VERSION = "ridge-cn-01"
 FACTORS = ("单日涨跌", "5 日动量", "20 日动量", "均线偏离", "20 日波动", "相对成交量")
@@ -47,9 +48,10 @@ def score(rows):
     z = [standardize(row) for row in xs]
     cols = list(zip(*z))
     intercept = fmean(ys)
-    a = [[sum(u * v for u, v in zip(left, right)) + (40 if i == j else 0)
+    a = [[sum(map(mul, left, right)) + (40 if i == j else 0)
           for j, right in enumerate(cols)] for i, left in enumerate(cols)]
-    b = [sum(u * (v - intercept) for u, v in zip(col, ys)) for col in cols]
+    centered = [v - intercept for v in ys]
+    b = [sum(map(mul, col, centered)) for col in cols]
     weights = solve(a, b)
     now = features(rows, len(rows) - 1)
     contributions = [w * v for w, v in zip(weights, standardize(now))]
