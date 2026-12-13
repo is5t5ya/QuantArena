@@ -1,0 +1,121 @@
+"""美股图表使用合成响应，覆盖跨日、提前收市、来源切换与旧缓存标记。"""
+
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "code"))
+from markets import cn, us
+
+
+def east(*rows, code="AAPL"):
+    return json.dumps(dict(data=dict(code=code, market=105, klines=rows))).encode()
+
+
+def sina(stamp):
+    return dict(d=stamp, o="10.12", c="10.44", h="11", l="9.20", v="245")
+
+
+class StreetTimeTest(unittest.TestCase):
+    @patch.object(us, "_NY", None)
+    def test_windows_without_tzdata_on_dst_boundaries(self):
+        for utc, local in (("03-08 06:59", "01:59"), ("03-08 07:00", "03:00"),
+                           ("11-01 05:59", "01:59"), ("11-01 06:00", "01:00")):
+            dt = datetime.fromisoformat("2026-" + utc).replace(tzinfo=timezone.utc)
+            self.assertEqual(us._eastern(dt).strftime("%H:%M"), local)
+
+    def test_eastern_trade_day_and_last_half_hour(self):
+        rows = [d + ",100,101,102,99,12345" for d in
+                ("2026-07-01 22:30", "2026-07-02 04:00", "2026-11-28 02:00", "2026-12-12 05:00")]
+        bars = us._bars(rows, True, datetime(2026, 12, 11, 15, 36), us._EAST)
+        self.assertEqual([(b["date"], b["time"]) for b in bars],
+                         [("2026-07-01", "10:30"), ("2026-07-01", "16:00"),
+                          ("2026-11-27", "13:00"), ("2026-12-11", "16:00")])
+        self.assertNotIn("provisional", bars[0])
+        self.assertTrue(bars[-1]["provisional"])
+        self.assertEqual(bars[-1]["volume"], 12345)
+
+    def test_early_close_normalizes_sina_and_daily(self):
+        now = datetime(2026, 11, 27, 13, 1)
+        rows = [sina("2026-11-27 13:30:00")]
+        bar, = us._bars(rows, True, now, us._SINA)
+        self.assertEqual((bar["time"], bar["close"], bar["volume"]), ("13:00", 10.44, 245))
+        self.assertNotIn("provisional", bar)
+        day, = us._bars([sina("2026-11-27")], False, now, us._SINA)
+        self.assertNotIn("provisional", day)
+        with self.assertRaises(ValueError):
+            us._bars([sina("2026-11-27 14:30:00")], True, now, us._SINA)
+
+    def test_reject_impossible_prices_future_sessions_and_bad_labels(self):
+        at = datetime(2026, 12, 11, 10, 35)
+        line = "2026-12-11,10,10,10,10,10"
+        for rows, hourly in (([line, line], False), (["2026-12-11,10,nan,10,10,0"], False),
+                             (["2026-12-11,10,12,11,10,0"], False),
+                             (["2026-12-12,10,10,10,10,0"], False),
+                             (["2026-12-12 01:30,10,10,10,10,0"], True),
+                             (["2026-12-11 22:00,10,10,10,10,0"], True)):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                us._bars(rows, hourly, at, us._EAST)
+
+
+@patch.object(us, "_read")
+class USChartTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(us._CACHE, clear=True))
+
+    def test_read_only_universe(self, read):
+        for code, period in (("000001", "day"), ("AAPL", "minute"), ("AA&", "day"), (None, "day")):
+            with self.assertRaises(ValueError):
+                us.chart(code, period)
+        read.assert_not_called()
+
+    def test_daily_cache_and_chart_contract(self, read):
+        read.return_value = east("2024-12-10,10,11,11,10,51", "2024-12-11,11,12,13,10,114")
+        first = us.chart("AAPL")
+        self.assertEqual(us.chart("AAPL"), first)
+        self.assertEqual(read.call_count, 1)
+        self.assertIn("klt=101&fqt=0", read.call_args.args[0])
+        self.assertEqual(first["timezone"], "America/New_York")
+        self.assertEqual(first["currency"], "USD")
+        self.assertEqual(first["hourly"], [])
+        self.assertEqual(first["quote"]["prev"], 11)
+        self.assertEqual(first["quote"]["price"], 12)
+        self.assertEqual(first["quote"]["volume"], 114)
+        self.assertFalse(first["stale"])
+        self.assertTrue(first["warnings"])
+
+    def test_reject_wrong_symbol_use_only_backup_rows(self, read):
+        read.side_effect = [east("2024-12-12 05:00,19,19,19,19,1", code="MSFT"),
+                            json.dumps([sina("2024-12-11 16:00:00")]).encode()]
+        result = us.chart("AAPL", "hour")
+        self.assertIn("type=60", read.call_args.args[0])
+        self.assertEqual(result["daily"], [])
+        self.assertEqual(result["source"], us._SINA)
+        self.assertEqual(result["asof"], "2024-12-11 16:00")
+        self.assertEqual(len(result["hourly"]), 1)
+        self.assertEqual(result["quote"]["price"], 10.44)
+        self.assertTrue(any("备源" in w for w in result["warnings"]))
+
+    def test_older_or_missing_response_never_replaces_last_data(self, read):
+        read.side_effect = [east("2024-12-11,10,10,10,10,20"),
+                            east("2024-12-10,10,10,10,10,30"), OSError()]
+        with patch.object(us, "monotonic", return_value=0):
+            previous = us.chart("AAPL")
+        with patch.object(us, "monotonic", return_value=61):
+            cached = us.chart("AAPL")
+            self.assertEqual(cached, us.chart("AAPL"))
+        self.assertEqual(read.call_count, 3)
+        self.assertTrue(cached["stale"])
+        self.assertEqual(cached["asof"], "2024-12-11")
+        self.assertEqual(cached["fetched_at"], previous["fetched_at"])
+        self.assertNotEqual(cached["warnings"], previous["warnings"])
+
+    def test_network_outage_without_cache(self, read):
+        read.side_effect = OSError()
+        for _ in range(2):
+            with self.assertRaises(cn.MarketDataError):
+                us.chart("MSFT", "hour")
+        self.assertEqual(read.call_count, 2)

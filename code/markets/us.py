@@ -1,0 +1,162 @@
+"""美股常规时段的本机只读图表。仅按需取数，不向模拟账户提供成交报价。"""
+
+from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
+import json
+import math
+from threading import Lock
+from time import monotonic
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from .cn import MarketDataError, _read
+
+
+SYMBOLS = {"AAPL": "苹果", "MSFT": "微软", "NVDA": "英伟达", "TSLA": "特斯拉"}
+_PERIODS = {"day": 101, "hour": 60}
+_BJT = timezone(timedelta(hours=8))
+_EAST = "东方财富"
+_SINA = "新浪财经"
+_CACHE_SECONDS = 60
+_CACHE = {}
+_LOCKS = {(c, p): Lock() for c in SYMBOLS for p in _PERIODS}
+_ENDPOINT = "https://63.push2his.eastmoney.com/api/qt/stock/kline/get"
+_SINA_BASE = "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService."
+_ERRORS = (OSError, HTTPException, ValueError, KeyError, AttributeError, TypeError, OverflowError)
+_EARLY = {"2026-11-27", "2026-12-24", "2027-11-26", "2028-07-03", "2028-11-24"}
+_HOURLY = ("10:30", "11:30", "12:30", "13:00", "13:30", "14:30", "15:30", "16:00")
+
+try:
+    _NY = ZoneInfo("America/New_York")
+except ZoneInfoNotFoundError:
+    _NY = None
+
+
+def _eastern(stamp):
+    """输入带时区的时间。无 IANA 时区库的 Windows 按 2007 年以来的美国夏令时计算。"""
+    if _NY is not None:
+        return stamp.astimezone(_NY)
+    utc = stamp.astimezone(timezone.utc)
+    if utc.year < 2007:
+        raise ValueError("缺少早期美国时区数据")
+
+    def sunday(month, day, hour):
+        start = datetime(utc.year, month, day, hour, tzinfo=timezone.utc)
+        return start + timedelta(days=(6 - start.weekday()) % 7)
+
+    daylight = sunday(3, 8, 7) <= utc < sunday(11, 1, 6)
+    return utc.astimezone(timezone(timedelta(hours=-4 if daylight else -5)))
+
+
+def _bars(lines, hourly, now, source):
+    """两源日线已用交易日。东财时线标北京时间，新浪时线标美东时间。"""
+    bars = []
+    previous_end = None
+    for line in lines[-240:]:
+        if source == _EAST:
+            stamp, op, close, high, low, volume = line.split(",")
+        else:
+            stamp, op, close, high, low, volume = (line[k] for k in ("d", "o", "c", "h", "l", "v"))
+        if hourly:
+            dt = datetime.fromisoformat(stamp)
+            pattern = "%Y-%m-%d %H:%M" if source == _EAST else "%Y-%m-%d %H:%M:00"
+            if stamp != dt.strftime(pattern):
+                raise ValueError("美股时线标签格式错误")
+            end = _eastern(dt.replace(tzinfo=_BJT)) if source == _EAST else dt
+            day, hm = end.date().isoformat(), end.strftime("%H:%M")
+            # 新浪仍按整小时标注已知提前收市日的最后半小时。
+            if source == _SINA and day in _EARLY and hm == "13:30":
+                hm = "13:00"
+            if hm not in _HOURLY or (hm == "13:00" and day not in _EARLY):
+                raise ValueError("美股时线标签超出常规时段")
+        else:
+            day = stamp
+            if day != datetime.fromisoformat(day).date().isoformat():
+                raise ValueError("美股日线标签格式错误")
+            hm = "13:00" if day in _EARLY else "16:00"
+        end = datetime.fromisoformat(day + " " + hm)
+        duration = 30 if hm in ("13:00", "16:00") else 60
+        start = end - timedelta(minutes=duration) if hourly else end.replace(hour=9, minute=30)
+        if end.weekday() >= 5 or start > now or (day in _EARLY and hm > "13:00"):
+            raise ValueError("美股交易时段不符")
+        if previous_end and end <= previous_end:
+            raise ValueError("美股 K 线重复或乱序")
+        previous_end = end
+        op, close, high, low = map(float, (op, close, high, low))
+        volume = int(volume)
+        if not all(map(math.isfinite, (op, close, high, low))) or volume < 0:
+            raise ValueError("无效的价格或成交量")
+        if not 0 < low <= min(op, close) <= max(op, close) <= high:
+            raise ValueError("美股 K 线价格区间异常")
+        bar = dict(date=day, open=op, close=close, high=high, low=low,
+                   volume=volume, source=source)
+        if hourly:
+            bar["time"] = hm
+        if end > now:
+            bar["provisional"] = True
+        bars.append(bar)
+    return bars
+
+
+def _east(code, period):
+    url = (f"{_ENDPOINT}?fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56"
+           f"&klt={_PERIODS[period]}&fqt=0&end=20500101&lmt=240&secid=105.{code}")
+    data = json.loads(_read(url))["data"]
+    if not data or data["code"] != code or data["market"] != 105:
+        raise ValueError("美股行情缺失或证券标识不匹配")
+    return data["klines"]
+
+
+def _sina(code, period):
+    path = "getDailyK?" if period == "day" else "getMinK?type=60&"
+    return json.loads(_read(_SINA_BASE + path + "symbol=" + code.lower()))
+
+
+def _snapshot(code, period, source, lines):
+    fetched = datetime.now(timezone.utc).replace(microsecond=0)
+    now = _eastern(fetched).replace(tzinfo=None)
+    hourly = period == "hour"
+    bars = _bars(lines, hourly, now, source)
+    if not bars:
+        raise ValueError("缺少行情")
+    last = bars[-1]
+    label = last["date"] + (" " + last["time"] if hourly else "")
+    warnings = ["美东时间，行情可能延迟，末根标签不代表最新成交时间。"]
+    if source == _SINA:
+        warnings.append("本次采用新浪备源，收盘价和成交量口径可能有别。")
+    if last.get("provisional"):
+        warnings.append("末根仍在形成，收线后可能修正。")
+    if (now.date() - datetime.fromisoformat(last["date"]).date()).days > 4:
+        warnings.append("最近一根已超过四个自然日，请核对行情来源。")
+    quote = dict(**last, code=code, name=SYMBOLS[code], price=last["close"],
+                 prev=bars[-2]["close"] if len(bars) > 1 else None, asof=label)
+    return dict(code=code, name=SYMBOLS[code], currency="USD", timezone="America/New_York",
+                asof=label, fetched_at=fetched.isoformat(), source=source, quote=quote,
+                daily=[] if hourly else bars, hourly=bars if hourly else [], warnings=warnings)
+
+
+def chart(code, period="day"):
+    """每个代码和周期一分钟内只请求一次。失败时保留原始采集时间，明确提示旧缓存。"""
+    if not isinstance(code, str) or code not in SYMBOLS:
+        raise ValueError("请选择列表中的美股代码")
+    if not isinstance(period, str) or period not in _PERIODS:
+        raise ValueError("美股图表支持日线和 60 分钟线")
+    key = code, period
+    with _LOCKS[key]:
+        at, snapshot, stale = _CACHE.get(key, (float("-inf"), None, False))
+        if monotonic() - at >= _CACHE_SECONDS:
+            stale = True
+            for source, fetch in ((_EAST, _east), (_SINA, _sina)):
+                try:
+                    fresh = _snapshot(code, period, source, fetch(code, period))
+                except _ERRORS:
+                    continue
+                if snapshot is None or fresh["asof"] >= snapshot["asof"]:
+                    snapshot, stale = fresh, False
+                    break
+            _CACHE[key] = monotonic(), snapshot, stale
+        if snapshot is None:
+            raise MarketDataError("美股行情暂不可用，请稍后重试。")
+        warnings = list(snapshot["warnings"])
+        if stale:
+            warnings.insert(0, "获取失败，显示上次成功获取的美股行情。")
+        return dict(snapshot, warnings=warnings, stale=stale)
