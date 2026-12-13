@@ -1,4 +1,4 @@
-# QuantArena · A 股量化研究与模拟交易
+# QuantArena · A 股模拟研究与美股行情
 
 [![离线测试](https://github.com/is5t5ya/QuantArena/actions/workflows/checks.yml/badge.svg)](https://github.com/is5t5ya/QuantArena/actions/workflows/checks.yml) [English](README.en.md) · [运行与模型](docs/运行与模型.md) · [开发任务](CONTRIBUTING.md) · [MIT](LICENSE)
 
@@ -13,6 +13,10 @@
 打开[本机竞技场](http://127.0.0.1:8787/?view=arena)，在同一段行情中对照岭回归、独立投票、多空博弈和等权基准。点击标的可以查看原始票、质疑依据、撤票和模拟目标。另有四个独立账户跟踪启用后的表现。可选 Codex 多空复核只做旁注，不改委托。详见[框架调研、运行步骤和评价口径](docs/Agent竞技场.md)。
 
 在竞技场的「模型验证」中，逐日比较原模型、收缩模型与历史均值的预测误差。展开后能看到不同阶段和各股结果。另有两本独立模拟账本跟踪新旧模型，不会自动更换工作台策略。
+
+## 美股行情
+
+在[本机美股页](http://127.0.0.1:8787/?view=us)查看 AAPL、MSFT、NVDA 和 TSLA 的日 K 及 60 分钟 K。时间按纽约当地时间，页面可见时每分钟查询，实际报价可能延迟。当前为只读图表，独立于 A 股模拟。详见[行情来源与时区约定](docs/美股行情.md)。
 
 ## 运行
 

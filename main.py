@@ -13,9 +13,11 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "code"))
 from service import Service, now_cn
 from markets.cn import MarketDataError
+from markets import us
 
 STATIC = {"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
           "/arena.js":("arena.js","text/javascript"),
+          "/us.js":("us.js","text/javascript"),
           "/chart.js":("chart.js","text/javascript"),"/style.css":("style.css","text/css")}
 
 
@@ -55,6 +57,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_body(200,service.state(day))
             if route=="/api/arena":
                 return self.send_body(200,service.comparison(day))
+            if route=="/api/us/chart":
+                if day:
+                    raise ValueError("美股暂不支持日终档案回放")
+                return self.send_body(200, us.chart(params.get("code",[""])[0],params.get("period",["day"])[0]))
             if route=="/api/chart":
                 return self.send_body(200,service.chart(params.get("code",[""])[0],day,params.get("period",[""])[0]))
         else:

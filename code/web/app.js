@@ -17,7 +17,11 @@ let state=null,code=localStorage.getItem('aq.symbol')||'600036',mode=localStorag
     stateSerial=0,pollTimer,lastChart=0,toastTimer,side='buy',orderCode='',orderKey='',stopPolling=false;
 const graph=new MarketChart($('chart'),showPoint);
 const arenaVisible=()=>!$('arena').hidden;
-const requestedView=()=>new URLSearchParams(location.search).get('view')==='arena'||location.hash==='#arena'?'arena':'workbench';
+const usVisible=()=>!$('us').hidden;
+const requestedView=()=>{
+ const view=new URLSearchParams(location.search).get('view');
+ return view==='us'?'us':view==='arena'||location.hash==='#arena'?'arena':'workbench';
+};
 const account=()=>state?.accounts[book];
 const chartPeriod=()=>mode==='hour'?'hour':'standard';
 const currentKey=()=>[code,historyDay,chartPeriod()].join('|');
@@ -87,7 +91,7 @@ function renderChart(){
 }
 async function loadChart(force=false){
  const key=currentKey();
- if(arenaVisible()||!state||!code||requestKey===key||(!force&&document.hidden&&chartData&&chartKey===key))return;
+ if($('workbench').hidden||!state||!code||requestKey===key||(!force&&document.hidden&&chartData&&chartKey===key))return;
  if(chartKey===key&&chartData&&!force&&(historyDay||
     (chartData.active===trading()&&Date.now()-lastChart<(trading()?9500:state.interval<=45?28000:240000)))){
    renderChart();return;
@@ -229,6 +233,7 @@ function select(c){
  renderStocks();renderLedger();renderDetails();loadChart();
 }
 function paint(){
+ if(usVisible())return;
  const archived=!!historyDay;
  const dates=state.dates;
  $('history').innerHTML='<option value="">最新行情</option>'+dates.map(d=>'<option value="'+esc(d)+'">'+esc(d)+' 归档</option>').join('');
@@ -246,6 +251,7 @@ function paint(){
  renderStocks();renderLedger();renderDetails();loadChart();
 }
 async function poll(force=false){
+ if(usVisible())return;
  const id=++stateSerial;
  clearTimeout(pollTimer);
  if(force)$('refresh').disabled=true;
@@ -267,21 +273,30 @@ function viewDay(date){
  poll();
 }
 function showView(view){
- const arena=view==='arena';
- if(arena&&$('ticket').open)$('ticket').close();
- $('workbench').hidden=arena;$('arena').hidden=!arena;
+ const arena=view==='arena',us=view==='us',leavingUS=usVisible();
+ if((arena||us)&&$('ticket').open)$('ticket').close();
+ $('workbench').hidden=arena||us;$('arena').hidden=!arena;$('us').hidden=!us;
+ $('history').hidden=us;
+ document.querySelector('.brand .badge').textContent=us?'美股只读':'A 股模拟';
  choose('view-switch','view',view);
- document.title=arena?'Agent 竞技场 · QuantArena':'量化工作台 · 沪深 A 股';
+ document.title=us?'美股行情 · QuantArena':arena?'Agent 竞技场 · QuantArena':'量化工作台 · 沪深 A 股';
  clearTimeout(chartTimer);chartSerial++;requestKey='';
+ UsMarket.close();
+ if(us){
+   clearTimeout(pollTimer);stateSerial++;
+   $('refresh').disabled=false;set('refresh','刷新');set('session','美东时间','status');
+   Arena.close();UsMarket.load();return;
+ }
  if(arena)Arena.open(historyDay,code);
  else Arena.close();
  if(state)paint();
+ if(leavingUS)poll();
 }
 $('view-switch').onclick=e=>{
  const view=e.target.closest('button')?.dataset.view;
- if(!view||arenaVisible()===(view==='arena'))return;
+ if(!view||!$(view).hidden)return;
  const url=new URL(location.href);
- if(view==='arena')url.searchParams.set('view','arena');
+ if(view!=='workbench')url.searchParams.set('view',view);
  else url.searchParams.delete('view');
  url.hash='';
  history.pushState(null,'',url);
@@ -289,6 +304,7 @@ $('view-switch').onclick=e=>{
 };
 window.addEventListener('popstate',()=>showView(requestedView()));
 $('refresh').onclick=()=>{
+ if(usVisible())return UsMarket.load();
  if(historyDay||arenaVisible())viewDay('');
  else{lastChart=0;poll(true)}
 };
@@ -333,13 +349,13 @@ function estimate(){
  choose('sides','side',side);set('ticket-err','');
 }
 $('order').onclick=()=>{
- if(arenaVisible()||historyDay||!stock())return;
+ if($('workbench').hidden||historyDay||!stock())return;
  orderCode=code;orderKey=crypto.randomUUID();side='buy';$('qty').value=100;estimate();$('ticket').showModal()
 };
 $('qty').oninput=estimate;
 $('sides').onclick=e=>{if(e.target.dataset.side){side=e.target.dataset.side;estimate()}};
 $('ticketform').onsubmit=async e=>{
- e.preventDefault();if(arenaVisible()||historyDay)return;
+ e.preventDefault();if($('workbench').hidden||historyDay)return;
  $('submit-order').disabled=true;
  try{
   const o=await api('manual/order',{side,code:orderCode,qty:Number($('qty').value),request_id:orderKey});
@@ -350,5 +366,5 @@ document.addEventListener('visibilitychange',()=>{
  clearTimeout(chartTimer);
  if(!document.hidden&&!historyDay){lastChart=0;poll()}
 });
-if(requestedView()==='arena')showView('arena');
+if(requestedView()!=='workbench')showView(requestedView());
 poll();
