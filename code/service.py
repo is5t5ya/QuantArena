@@ -1,16 +1,16 @@
 """本机行情缓存、独立账本和日终档案。时间均为北京时间。"""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-import json
 import logging
-import os
 from pathlib import Path
 import re
 from threading import Event, RLock, Lock, Thread
 import time
 
 from agent.planner import POOL, plan
+from agent.arena import Arena
 from core.book import Book
+from core.files import dump, load
 from markets import cn, live
 
 BJT = timezone(timedelta(hours=8))
@@ -39,19 +39,6 @@ def session(at):
     if hm < 1531:
         return "盘后", 45
     return "已收盘", 300
-
-
-def load(file, default):
-    if file.exists():
-        return json.loads(file.read_text(encoding="utf-8"))
-    return default
-
-
-def dump(file, obj):
-    file.parent.mkdir(parents=True, exist_ok=True)
-    tmp = file.with_suffix(".part")
-    tmp.write_text(json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp, file)
 
 
 def valid(code):
@@ -99,6 +86,7 @@ class Service:
         self.batch_lock = Lock()
         self.equity_day = ""
         self.equity = {}
+        self.arena = Arena(self.home)
 
     def universe(self):
         with self.guard:
@@ -123,6 +111,7 @@ class Service:
                     for book in self.books.values():
                         book.process(usable, at)
                     self.record_equity(usable,at)
+                return usable
         except Exception:
             logging.exception("刷新报价失败")
             self.problem = "行情源连接失败，保留最后快照，本轮不撮合"
@@ -271,6 +260,12 @@ class Service:
             raise ValueError("没有该日归档")
         return load(self.archive/(day+".json"),None)
 
+    def comparison(self, day=""):
+        dates = self.dates()
+        if day and day not in dates:
+            raise ValueError("没有该日归档")
+        return self.arena.view(day or (dates[0] if dates else None),historical=bool(day))
+
     def state(self, history=None):
         if history:
             result=self.get_archive(history)["state"]
@@ -400,13 +395,20 @@ class Service:
         last_close=0
         while True:
             self.kick.clear()
-            self.refresh()
+            usable = self.refresh() or {}
             if time.monotonic()-last_close>=180 or not last_close:
                 last_close=time.monotonic()
                 try:
                     self.after_close()
                 except Exception:
                     logging.exception("归档失败，稍后重试")
+            try:
+                dates = self.dates()
+                if dates:
+                    market = {c:usable[c] for c in POOL if c in usable}
+                    self.arena.advance(dates[0],market,now_cn())
+            except Exception:
+                logging.exception("竞技场独立模拟更新失败，工作台账户继续运行")
             wait=session(now_cn())[1]
             if self.problem:
                 wait=min(wait,30)
