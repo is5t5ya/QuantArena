@@ -105,8 +105,16 @@
           </table>
         </div>
         <p class="explain">最大回撤按跌幅大小显示，数值越小，期间从高点回落越少。</p>
+          <p class="explain" id="arena-execution"></p>
       </section>
     </div>
+    <section class="panel ar-forward" id="arena-trial" aria-label="滚动验证与双模型模拟">
+      <div class="row between"><h2>模型验证</h2><span class="subtle" id="arena-window"></span></div>
+      <div id="arena-metrics"></div>
+      <details id="arena-breakdown"><summary>分阶段和个股误差</summary><div id="arena-segments"></div></details>
+      <div class="row between trial-head"><h3>双模型独立模拟</h3><span class="subtle" id="arena-trial-date"></span></div>
+      <div id="arena-match"></div>
+    </section>
     <section class="panel ar-board">
       <div class="row between ar-board-head">
         <div class="row">
