@@ -34,6 +34,30 @@ class MarketTests(unittest.TestCase):
                          asof="2025-01-03 16:09:59", source="腾讯自选股"))
 
     @patch.object(cn, "_read")
+    def test_quote_requires_fixed_width_ascii_timestamp_per_symbol(self, read):
+        good, bad = fields(), fields()
+        bad[2] = "600036"
+        stamp = good[30]
+        for invalid in (stamp[:-1], stamp+"0", "２"+stamp[1:], stamp[:-2]+"65"):
+            with self.subTest(invalid=invalid):
+                bad[30] = invalid
+                read.return_value = ('v_sz000001="' + "~".join(good) + '";'
+                                     'v_sh600036="' + "~".join(bad) + '";').encode("gb18030")
+                self.assertEqual(set(cn.quotes(["000001", "600036"])), {"000001"})
+
+    @patch.object(cn, "_read")
+    def test_no_valid_quote_timestamps_retries_alternate(self, read):
+        bad = fields()
+        bad[30] = bad[30][:-1]
+        fallback = dict(f12="000001", f13=0, f14="样本", f124=1, f2=10, f18=10,
+                        f17=10, f15=10, f16=10, f5=1, f6=1000)
+        read.side_effect = [('v_sz000001="' + "~".join(bad) + '";').encode("gb18030"),
+                            body({"diff": [fallback]})]
+        result = cn.quotes(["000001"])
+        self.assertEqual(result["000001"]["source"], "东方财富")
+        self.assertEqual(read.call_count, 2)
+
+    @patch.object(cn, "_read")
     def test_unadjusted_daily_ignores_dividend_field(self, read):
         read.return_value = body({"sz000001":{"day":[
             ["2025-01-02","10.1","10.2","10.4","9.9","408",{"event":"dividend"}],

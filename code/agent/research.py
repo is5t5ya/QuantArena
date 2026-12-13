@@ -6,7 +6,7 @@ from pathlib import Path
 
 from agent.planner import POOL, VERSION as BASELINE
 from agent.committee import decide
-from agent.replay import replay
+from agent.replay import REPLAY_VERSION, replay
 from core.files import dump, load
 
 VERSION = "arena-v1"
@@ -38,19 +38,27 @@ def root(home):
     return Path(home)/"runs"/"cn"/"arena"/VERSION
 
 
+def report_path(home, day):
+    """只区分历史回放算法，保留旧 history.json 与已冻结的前瞻账户。"""
+    return root(home)/day/f"history-{REPLAY_VERSION}.json"
+
+
+def fingerprint(series):
+    return hashlib.sha256(json.dumps(series,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
 def research(home,day):
-    path = root(home)/day/"history.json"
+    path = report_path(home, day)
     cached = load(path,None)
     if cached:
         return cached
     series,quotes = data_for(home,day)
-    fingerprint = hashlib.sha256(json.dumps(series,sort_keys=True,separators=(",",":")).encode()).hexdigest()
-    result = replay(series,{c:q["name"] for c,q in quotes.items()},day,decide)
+    result = replay(series,{},day,decide)
     accounts = result.pop("accounts")
     # 末日按当时实际归档的收盘报价再次校验，尚未执行的计划不计入净值。
     result["items"] = decide(series,quotes,accounts,day)
     result.update(status="ready",date=day,created_at=stamp(),version=VERSION,
-                  baseline=BASELINE,input_sha256=fingerprint)
+                  baseline=BASELINE,input_sha256=fingerprint(series))
     dump(path,result)
     return result
 

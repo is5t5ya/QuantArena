@@ -130,6 +130,7 @@ class ReplayTest(unittest.TestCase):
                 if missing:
                     other.pop(102)
                 else:
+                    other[102]["opening"] = dict(asof=other[102]["date"]+" 09:25:00", tradable=False)
                     other[102]["volume"] = 0
                 r = replay({S: other, T: rows}, {}, rows[-1]["date"], hold)
                 self.assertEqual(r["days"], 2)
@@ -137,6 +138,35 @@ class ReplayTest(unittest.TestCase):
                     self.assertEqual((a["skipped"], a["trades"]), (1, 1))
                     fill, = r["accounts"][a["id"]]["fills"]
                     self.assertEqual((fill["code"], fill["created_at"][:10]), (T, rows[102]["date"]))
+
+    def test_open_is_independent_of_daily_totals_and_last_known_name(self):
+        rows = history(103)
+        day = rows[-1]["date"]
+        reference = replay({S: rows}, {S: "样本"}, day, hold)
+        expected = reference["accounts"]["ridge"]["fills"]
+        self.assertEqual(len(expected), 1)
+        for volume, name in ((0, "样本"), (20000, "ST样本"), (500000, "退市样本")):
+            with self.subTest(volume=volume, name=name):
+                bars = rows[:-1] + [dict(rows[-1], volume=volume, close=9.5, low=9, high=11)]
+                trial = replay({S: bars}, {S: name}, day, hold)
+                self.assertEqual(trial["accounts"]["ridge"]["fills"], expected)
+
+    def test_only_same_day_status_known_at_open_can_block_a_fill(self):
+        rows = history(103)
+        day = rows[-1]["date"]
+        cases = [
+            (dict(asof=day+" 09:30:00", name="ST样本"), 0),
+            (dict(asof=day+" 09:29:00", tradable=False), 0),
+            (dict(asof=day+" 09:30:01", tradable=False), 1),
+            (dict(asof=day, tradable=False), 1),
+            (dict(asof=rows[-2]["date"]+" 09:30:00", name="ST样本"), 1),
+        ]
+        for status, trades in cases:
+            with self.subTest(status=status):
+                rows[-1]["opening"] = status
+                result = replay({S: rows}, {}, day, hold)
+                for s in result["strategies"]:
+                    self.assertEqual((s["trades"], s["skipped"]), (trades, 1 - trades))
 
     def test_limit_open_cancelled_even_when_close_recovers(self):
         for limit in (9, 11):

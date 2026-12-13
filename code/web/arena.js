@@ -71,6 +71,7 @@ const Arena = (() => {
       id('loading').hidden = true;
       id('content').hidden = false;
       render(keep);
+      if (result.trial?.metrics?.status === 'building') timer = setTimeout(load,2500);
     } catch (error) {
       if (serial === request) status(errorText(error),true);
     } finally {
@@ -83,7 +84,8 @@ const Arena = (() => {
     if (!keep) hover = focus = null;
     id('range').textContent = start + ' 至 ' + date + ' · ' + days + ' 个交易日';
     id('scope').textContent = (day ? '只读档案 · ' : '') + '每组初始 ' + compact(initial) + ' 元 · 独立于工作台账户';
-    id('version').textContent = version + ' · 生成于 ' + created_at + '（北京时间）';
+    id('version').textContent = version + ' · 回放 ' + (data.replay_version || 'v1') + ' · 生成于 ' + created_at + '（北京时间）';
+    id('execution').textContent = data.execution_note || '';
     id('auction').textContent = '行情截至 ' + date + ' · 下一交易时段的模拟计划';
     series = strategies.map(s => ({...s, points:new Map(s.curve.map(p=>[p.date,p.value]))}));
     dates = [...new Set(strategies.flatMap(s=>s.curve.map(p=>p.date)))].sort();
@@ -104,6 +106,7 @@ const Arena = (() => {
     picker.disabled = !items.length;
     renderItem();
     renderForward();
+    renderTrial();
     // On narrow screens the last three cells wrap below the primary figures.
     for (const table of document.querySelectorAll('#arena table')) {
       const headings = table.tHead.rows[0].cells;
@@ -127,6 +130,50 @@ const Arena = (() => {
       rows.map(r=>'<tr><td>'+keyMark(r.id)+name(r)+'</td><td>'+num(r.total)+'</td><td>'+(r.fills>0?value(r.return_pct):'—')+
         '</td><td>'+compact(r.pending)+'</td><td>'+compact(r.fills)+'</td><td>'+(r.stale?'估值报价滞后':r.fills?'已有模拟成交':r.pending?'等待模拟成交':'尚无成交')+'</td></tr>'
       ).join('')+'</tbody></table></div><p class="explain">只记录实际运行期间的模拟成交，不回填历史。尚无成交时不展示收益率。</p>';
+  }
+
+  function renderTrial() {
+    const t = data.trial;
+    id('trial').hidden = !t;
+    if (!t) return;
+    const m = t.metrics, d = t.decision, ready = m.status === 'ready';
+    id('breakdown').hidden = !ready;
+    id('window').textContent = ready ? m.start + ' 至 ' + m.end + ' · ' + compact(m.days) +
+      ' 个信号日 · ' + compact(m.count) + ' 次预测' : '';
+    if (!ready) {
+      const fallback = {building:'正在逐日重算预测误差…',error:'验证失败，请查看本机行情日志。',
+        insufficient:'日线不足，尚无具备完整训练窗口和后续标签的预测。'};
+      id('metrics').textContent = fallback[m.status] || '该档案未记录滚动验证。';
+    } else {
+      const cards = [['原模型',t.baseline,m.ridge],['收缩模型',t.challenger,m.challenger_metrics]];
+      id('metrics').innerHTML = '<div class="trial-score">' + cards.map(([label,version,x])=>
+        '<div><h3>'+label+' <span class="subtle">'+esc(version)+'</span></h3><b>'+pct(x.oos_pct)+'</b>'+
+        '<div>样本外均方误差改善</div><div class="subtle">训练内 '+pct(x.train_pct)+
+        ' · 样本外均方根误差 '+num(x.rmse_bp)+' bp</div>'+
+        (x.warning?'<p class="trial-warning">'+esc(x.warning)+'</p>':'')+'</div>').join('') +
+        '</div><p class="explain">每次用此前已知的 '+compact(m.window)+' 个收益标签训练。与同股历史均值预测相比，正值表示误差更小，负值表示更大。改善率不代表交易收益。均值基准的样本外均方根误差为 '+num(m.mean_rmse_bp)+' bp。</p>';
+      function breakdown(label, rows, describe) {
+        return '<table><thead><tr><th>'+label+'</th><th>原模型</th><th>收缩模型</th></tr></thead><tbody>'+
+          rows.map(x=>'<tr><td>'+esc(describe(x))+'</td><td>'+pct(x.ridge.oos_pct)+'</td><td>'+
+            pct(x.challenger_metrics.oos_pct)+'</td></tr>').join('')+'</tbody></table>';
+      }
+      id('segments').innerHTML='<div>'+breakdown('各段截止日',m.segments,x=>x.end)+
+        '<p class="explain">按信号日依次分成三段，显示各段与各股的样本外误差改善率。训练窗口有重叠。</p></div><div>'+
+        breakdown('股票',m.stocks,x=>data.items.find(i=>i.code===x.code)?.name || x.code)+'</div>';
+    }
+    id('trial-date').textContent = d ? (day ? '登记时快照 · '+d.created_at : '计划执行日 '+d.execute_on) : '';
+    if (!d) {
+      id('match').innerHTML = '<p class="explain">本日没有开盘前登记的对照计划，不补记成交。</p>';
+      return;
+    }
+    id('match').innerHTML = '<div class="table-wrap"><table aria-label="双模型对照账户"><thead><tr>'+
+      '<th>独立账户</th><th>资产 / 元</th><th>收益率</th><th>待执行</th><th>已成交</th><th>目标持仓 / 股</th></tr></thead><tbody>'+
+      d.forward.map(r=>{
+        const holdings = d.items.filter(x=>x.targets[r.id]>0).map(x=>esc(x.name)+' '+compact(x.targets[r.id]));
+        return '<tr><td>'+esc(r.name)+'</td><td>'+num(r.total)+'</td><td>'+(r.fills?value(r.return_pct):'—')+
+          '</td><td>'+compact(r.pending)+'</td><td>'+compact(r.fills)+'</td><td class="trial-target">'+
+          (holdings.join('<br>')||'空仓')+(r.stale?'<br>估值滞后':'')+'</td></tr>';
+      }).join('') + '</tbody></table></div><p class="explain">从同一时点各用 10 万元独立模拟。收缩模型只保留 25% 的因子贡献。两组都不会修改工作台委托，也不会自动替换原模型。</p>';
   }
 
   function renderItem() {

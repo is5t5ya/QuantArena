@@ -9,6 +9,7 @@ import time
 
 from agent.planner import POOL, plan
 from agent.arena import Arena
+from agent.trial import ModelTrial
 from core.book import Book
 from core.files import dump, load
 from markets import cn, live
@@ -87,6 +88,7 @@ class Service:
         self.equity_day = ""
         self.equity = {}
         self.arena = Arena(self.home)
+        self.trial = ModelTrial(self.home)
 
     def universe(self):
         with self.guard:
@@ -264,7 +266,11 @@ class Service:
         dates = self.dates()
         if day and day not in dates:
             raise ValueError("没有该日归档")
-        return self.arena.view(day or (dates[0] if dates else None),historical=bool(day))
+        selected = day or (dates[0] if dates else None)
+        report = self.arena.view(selected,historical=bool(day))
+        if report["status"] == "ready":
+            report["trial"] = self.trial.view(selected,historical=bool(day))
+        return report
 
     def state(self, history=None):
         if history:
@@ -404,11 +410,17 @@ class Service:
                     logging.exception("归档失败，稍后重试")
             try:
                 dates = self.dates()
-                if dates:
-                    market = {c:usable[c] for c in POOL if c in usable}
-                    self.arena.advance(dates[0],market,now_cn())
-            except Exception:
-                logging.exception("竞技场独立模拟更新失败，工作台账户继续运行")
+            except OSError:
+                logging.exception("日终档案目录暂时无法访问")
+                dates = []
+            if dates:
+                market = {c:usable[c] for c in POOL if c in usable}
+                at = now_cn()
+                for experiment in (self.arena,self.trial):
+                    try:
+                        experiment.advance(dates[0],market,at)
+                    except Exception:
+                        logging.exception("%s 独立模拟失败，工作台账户继续运行",type(experiment).__name__)
             wait=session(now_cn())[1]
             if self.problem:
                 wait=min(wait,30)

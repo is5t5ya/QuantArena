@@ -80,6 +80,9 @@ def _qq_quotes(symbols):
         f = line.split("~")
         if symbol not in symbols or len(f) < 38 or f[2] != symbol[2:]:
             continue
+        # strptime 允许个别字段少一位，截断的报价可能被误读成另一个合法时刻。
+        if not re.fullmatch("[0-9]{14}", f[30]):
+            continue
         try:
             detail = f[35].split("/")
             amount = detail[2] if len(detail) == 3 and detail[2] else _value(f[37]) * 10000
