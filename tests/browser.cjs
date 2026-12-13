@@ -166,6 +166,24 @@ const url=isolated?'http://127.0.0.1:18787/':'http://127.0.0.1:8787/';
     }
     await click('#refresh');
     await page.locator('#arena-scope').filter({hasText:'只读档案'}).waitFor({state:'hidden'});
+    await page.route('**/api/us/chart?*',async route=>{
+      const q=new URL(route.request().url()).searchParams;
+      const code=q.get('code'), hour=q.get('period')==='hour';
+      const b={date:'2026-12-11',open:24,close:25,high:26,low:23,volume:1000};
+      const asof=b.date+(hour?' 16:00':'');
+      await route.fulfill({json:{code,name:'测试股票',asof,source:'合成',warnings:['示例行情'],
+        quote:{code,asof,price:b.close,prev:b.open},daily:hour?[]:[b],hourly:hour?[{...b,time:'16:00'}]:[]}});
+    });
+    await click('[data-view="us"]');
+    await page.locator('#us-name').filter({hasText:'AAPL'}).waitFor();
+    await click('[data-ticker="NVDA"]');
+    await click('[data-period="hour"]');
+    await page.locator('#us-asof').filter({hasText:'16:00'}).waitFor();
+    assert.match(await txt('us-name'),/NVDA/);
+    assert.equal(await page.locator('#history').isVisible(),false);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+    await page.goBack();
+    await page.locator('#arena-content').waitFor();
     await click('[data-view="workbench"]');
     await page.locator('#chart canvas').waitFor();
   }

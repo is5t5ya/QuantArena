@@ -56,8 +56,12 @@ main.wrap{display:grid;gap:16px;padding:18px 0 28px}
 #scale{gap:5px}#basis{margin-right:6px}#scale button{min-height:26px;padding:1px 8px}#scale button.icon{width:26px;padding:0}
 .hover{gap:3px 14px;margin:10px 0 3px;min-height:20px;font-size:12px}
 .plotbox{height:clamp(350px,41vh,510px);position:relative;min-width:0}
-#chart{width:100%;height:100%}
-#loading{position:absolute;inset:0;background:#ffffffed;display:grid;place-items:center;color:var(--muted);font-size:14px}
+#chart,#us-chart{width:100%;height:100%}
+.us-heading{margin:20px 0 14px;min-height:34px}
+#us-price{font:600 26px "Segoe UI",Arial,sans-serif}
+#us .plotbox{height:clamp(350px,56vh,720px)}
+@media(max-width:460px){#us-symbols{width:100%}#us-symbols button{padding:4px;flex:1}.top #view-switch button{font-size:12px;padding:4px 1px;white-space:nowrap}}
+#loading,#us-loading{position:absolute;inset:0;background:#ffffffed;display:grid;place-items:center;color:var(--muted);font-size:14px}
 .info{margin-top:7px;gap:3px 12px}.review{overflow:hidden}.review-head{padding:3px 20px 0;border-bottom:1px solid var(--line)}
 .review .tabs{gap:24px}.review .tabs button{padding:13px 2px}#pending{color:var(--blue)}
 #details{padding:0 20px 12px}

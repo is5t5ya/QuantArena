@@ -12,6 +12,6 @@
 
 ## 本地验证
 
-运行 `python -B -m unittest discover -s tests -v`。修改网页时再运行 `node --check code/web/app.js` 和 `node --check code/web/chart.js`。如已安装 Chrome、Node.js 和 Playwright，可运行 `python -B tests/run_browser.py`，用隔离账本验证交互。
+运行 `python -B -m unittest discover -s tests -v`。修改网页时对 `code/web/` 内的 app.js、chart.js、arena.js 和 us.js 分别运行 `node --check`。如已安装 Chrome、Node.js 和 Playwright，可运行 `python -B tests/run_browser.py`，用隔离账本和合成行情验证交互。
 
 每个 PR 解决一个明确问题。写明改动、验证命令、结果和已知限制。更改模型时说明信息截止时间、费用、对照方法与版本。不要上传行情快照、账本、密钥或个人资料。若使用生成式 AI，请说明辅助范围和人工核验内容。

@@ -4,7 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light"><title>量化工作台 · 沪深 A 股</title>
   <link rel="icon" href="data:,"><link href="/style.css" rel="stylesheet">
-  <script defer src="/chart.js"></script><script defer src="/arena.js"></script><script defer src="/app.js"></script>
+  <script defer src="/chart.js"></script><script defer src="/arena.js"></script><script defer src="/us.js"></script><script defer src="/app.js"></script>
 </head>
 <body>
 <header class="top"><div class="wrap row between">
@@ -12,6 +12,7 @@
   <nav class="switch" id="view-switch" aria-label="量化研究视图">
     <button type="button" id="view-workbench" data-view="workbench" aria-controls="workbench" aria-pressed="true">行情工作台</button>
     <button type="button" id="view-arena" data-view="arena" aria-controls="arena" aria-pressed="false">Agent 竞技场</button>
+    <button type="button" id="view-us" data-view="us" aria-controls="us" aria-pressed="false">美股行情</button>
   </nav>
   <div class="row tools"><span class="status" id="session">正在连接</span>
     <select aria-label="查看日终档案" id="history"><option value="">最新行情</option></select>
@@ -156,6 +157,32 @@
     </section>
     <footer><span id="arena-version"></span><span>只读研究视图 · 不影响行情工作台的 Agent 和手动模拟账户</span></footer>
   </div>
+</main>
+<main class="wrap" id="us" hidden>
+  <section class="panel graph">
+    <div class="row between">
+      <div id="us-symbols" class="switch" role="group" aria-label="美股标的">
+        <button data-ticker="AAPL">AAPL</button><button data-ticker="MSFT">MSFT</button>
+        <button data-ticker="NVDA">NVDA</button><button data-ticker="TSLA">TSLA</button>
+      </div>
+      <span class="subtle">美东时间 · 美元计价 · 仅查看行情</span>
+    </div>
+    <div class="row between quote us-heading">
+      <div class="row quote-left"><h2 id="us-name"></h2><b id="us-price"></b><span id="us-change"></span></div>
+      <span id="us-asof" class="subtle"></span>
+    </div>
+    <div class="row between toolbar">
+      <div id="us-modes" class="tabs" role="group" aria-label="美股图表周期">
+        <button data-period="hour">60 分 K</button><button data-period="day" aria-pressed="true">日 K</button>
+      </div>
+      <div class="row"><button id="us-minus" class="icon" aria-label="缩小美股图表">−</button>
+        <button id="us-plus" class="icon" aria-label="放大美股图表">＋</button><button id="us-reset">复位</button></div>
+    </div>
+    <div class="values hover" id="us-hover"></div>
+    <div class="plotbox"><div id="us-chart"></div><span id="us-loading" role="status">正在读取美股行情…</span></div>
+    <div class="row between info"><span id="us-origin"></span><span>滚轮缩放 · 拖动查看 · 双击复位</span></div>
+  </section>
+  <footer><span>美股常规交易时段 · 报价可能延迟</span><span>按需每分钟更新 · 不进入 A 股账户或模型</span></footer>
 </main>
 <dialog id="ticket">
   <form id="ticketform">
