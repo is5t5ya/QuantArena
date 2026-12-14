@@ -10,6 +10,8 @@ import time
 from agent.planner import POOL, plan
 from agent.arena import Arena
 from agent.trial import ModelTrial
+from agent import frontier
+from agent.shadow import Shadow
 from core.book import Book
 from core.files import dump, load
 from markets import cn, live
@@ -89,6 +91,7 @@ class Service:
         self.equity = {}
         self.arena = Arena(self.home)
         self.trial = ModelTrial(self.home)
+        self.shadow = Shadow(self.home)
 
     def universe(self):
         with self.guard:
@@ -270,6 +273,8 @@ class Service:
         report = self.arena.view(selected,historical=bool(day))
         if report["status"] == "ready":
             report["trial"] = self.trial.view(selected,historical=bool(day))
+            if not day:
+                report["frontier"] = frontier.view(self.home, self.shadow)
         return report
 
     def state(self, history=None):
@@ -416,7 +421,7 @@ class Service:
             if dates:
                 market = {c:usable[c] for c in POOL if c in usable}
                 at = now_cn()
-                for experiment in (self.arena,self.trial):
+                for experiment in (self.arena,self.trial,self.shadow):
                     try:
                         experiment.advance(dates[0],market,at)
                     except Exception:
