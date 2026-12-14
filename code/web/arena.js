@@ -107,6 +107,7 @@ const Arena = (() => {
     renderItem();
     renderForward();
     renderTrial();
+    renderFrontier();
     // On narrow screens the last three cells wrap below the primary figures.
     for (const table of document.querySelectorAll('#arena table')) {
       const headings = table.tHead.rows[0].cells;
@@ -174,6 +175,87 @@ const Arena = (() => {
           '</td><td>'+compact(r.pending)+'</td><td>'+compact(r.fills)+'</td><td class="trial-target">'+
           (holdings.join('<br>')||'空仓')+(r.stale?'<br>估值滞后':'')+'</td></tr>';
       }).join('') + '</tbody></table></div><p class="explain">从同一时点各用 10 万元独立模拟。收缩模型只保留 25% 的因子贡献。两组都不会修改工作台委托，也不会自动替换原模型。</p>';
+  }
+
+  function studySource(source) {
+    let link = esc(source.title || source.url || '研究资料');
+      if (typeof source.url === 'string' && URL.canParse?.(source.url)) {
+      const url = new URL(source.url);
+      if (url.protocol === 'https:' && !url.username && !url.password) {
+        link = '<a href="'+esc(url.href)+'" target="_blank" rel="noopener noreferrer">'+link+' ↗</a>';
+      }
+    }
+    return '<li>'+link+' <span class="subtle">'+esc(source.venue)+'</span><p>'+esc(source.finding)+'</p></li>';
+  }
+
+  function studyWindows(evaluation) {
+    const windows = evaluation?.windows || [];
+    if (!windows.length) return '';
+    const strategies = [['candidate','候选方法'],['ridge','岭回归'],['shrink','收缩模型'],['equal','等权基准']];
+    const count = compact(windows.length);
+    const percent = x => Number.isFinite(x) ? num(x)+'%' : '—';
+    const excess = evaluation.mean_excess_pct;
+    const summary = '<div class="study-stats">'+
+      '<div>平均超额 · 较岭回归<strong>'+signed(excess)+' <small>个百分点</small></strong></div>'+
+      '<div>跑赢岭回归<strong>'+compact(evaluation.wins)+' / '+count+' <small>段</small></strong></div>'+
+      '<div>跑赢等权<strong>'+compact(evaluation.equal_wins)+' / '+count+' <small>段</small></strong></div></div>';
+    return summary + '<details><summary>分段回放与交易成本</summary>'+
+      '<p>各段独立计算扣费后收益。换手率为买卖成交总额除以期初本金。历史表现仅供筛选。</p>'+
+      windows.map(w=>'<div class="table-wrap"><table><caption>'+esc(w.start)+' 至 '+esc(w.end)+' · '+
+        compact(w.days)+' 个交易日</caption><thead><tr><th>策略</th><th>收益率</th><th>最大回撤</th>'+
+        '<th>成交笔数</th><th>费用 / 元</th><th>换手率</th></tr></thead><tbody>'+
+        strategies.map(([key,label])=>{
+          const s = w.strategies[key];
+          return '<tr><td>'+label+'</td><td>'+value(s.return_pct)+'</td><td>'+percent(s.max_drawdown_pct)+
+            '</td><td>'+compact(s.trades)+'</td><td>'+num(s.fees)+'</td><td>'+percent(s.turnover_pct)+'</td></tr>';
+        }).join('')+'</tbody></table></div>').join('')+'</details>';
+  }
+
+  function shadowAccount(group) {
+    const rows = group.forward || [];
+    const title = group.name || group.method;
+    const version = group.version ? ' · 版本 '+esc(String(group.version).slice(0,7)) : '';
+    const schedule = group.execute_on ? ' · 计划执行日 '+esc(group.execute_on) : '';
+    const heading = '<p class="subtle"><b>'+esc(title)+'</b>'+version+schedule+'</p>';
+    if (!rows.length) return heading+'<p>等待登记下一轮模拟目标。</p>';
+    return heading+'<div class="table-wrap"><table aria-label="研究方法前瞻模拟"><thead><tr>'+
+      '<th>账户</th><th>资产 / 元</th><th>收益率</th><th>待执行</th><th>已成交</th><th>状态</th></tr></thead><tbody>'+
+      rows.map(r=>'<tr><td>'+esc(r.name)+'</td><td>'+num(r.total)+'</td><td>'+(r.fills?value(r.return_pct):'—')+
+        '</td><td>'+compact(r.pending)+'</td><td>'+compact(r.fills)+'</td><td>'+
+        (r.stale?'估值滞后':r.fills?'已成交':r.pending?'待成交':'暂无成交')+'</td></tr>').join('')+
+      '</tbody></table></div>';
+  }
+
+  let lastStudy;
+  function renderFrontier() {
+    const journal = data.frontier;
+    id('frontier').hidden = !!day || !journal;
+    if (id('frontier').hidden) return;
+    const {latest, shadow = [], error} = journal;
+    id('frontier-error').hidden = !error;
+    id('frontier-error').textContent = error || '';
+    id('shadow').innerHTML = shadow.length ? '<h3 class="trial-head">前瞻观察 · 独立模拟账户</h3>'+
+      shadow.map(shadowAccount).join('') : '';
+    // 行情轮询仅更新模拟余额，保留正在阅读的折叠内容和链接焦点。
+    const key = JSON.stringify(latest || null);
+    if (key === lastStudy) return;
+    lastStudy = key;
+    id('frontier-date').textContent = latest ? '研究日 '+latest.day+
+      (latest.signal_day?' · 行情截至 '+latest.signal_day:'') : '';
+    if (!latest) {
+      id('study').innerHTML = '<p class="ar-empty">等待首份研究记录。完成后将在这里显示方法来源和验证结果。</p>';
+      return;
+    }
+    const labels = {eligible:'通过历史筛选',recorded:'未通过初筛，保留记录',defer:'暂缓试验',waiting:'等待数据',repeat:'已研究过',
+      postponed:'通过历史初筛，等下一份可用收盘档案确认'};
+    const label = Object.hasOwn(labels,latest.status) ? labels[latest.status] : '研究记录';
+    const notes = [['本地做法',latest.adaptation],['适用限制',latest.limits],['下一步',latest.next_step]];
+    id('study').innerHTML = '<div class="row study-title"><h3>'+esc(latest.name || latest.method || '研究进展')+
+      '</h3><span class="badge">'+label+'</span></div><p>'+esc(latest.hypothesis)+'</p>'+
+      studyWindows(latest.evaluation)+'<details><summary>研究来源与本地做法</summary>'+
+      '<p>资料由系统自动检索和整理，来源及结论有待核验。</p>'+
+      '<ul>'+(latest.sources || []).map(studySource).join('')+'</ul>'+
+      notes.filter(([,v])=>v).map(([k,v])=>'<p><b>'+k+'</b> '+esc(v)+'</p>').join('')+'</details>';
   }
 
   function renderItem() {
