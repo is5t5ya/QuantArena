@@ -4,7 +4,7 @@ import json
 import unittest
 
 from test_validation import series, quote, C
-from agent import bench, planner, validation
+from agent import bench, frontier, planner, validation
 
 
 def bars(n, rate=.003):
@@ -17,6 +17,34 @@ def portfolio(qty=0):
 
 
 class ProposalTests(unittest.TestCase):
+    def test_vma50_uses_exact_trailing_window_and_strict_comparison(self):
+        self.assertIn("vma50", frontier.RULES)
+        s = bars(190)
+        day = s[-1]["date"]
+        for b in s[-50:]:
+            b.update(close=17, high=max(b["open"],17), low=min(b["open"],17))
+        # 第 51 根不应计入。开盘序列不变，使评分始终超过买入门槛。
+        s[-51].update(close=18, high=18)
+        for oldest, expected in ((17,0), (17.5,0), (16.5,1100)):
+            s[-50].update(close=oldest, high=18)
+            p = bench.propose({C:s}, {C:quote(C,s)}, portfolio(100), day, "vma50")
+            item = p["items"][0]
+            self.assertEqual(item["end"], day)
+            self.assertGreater(item["score_bp"], 10)
+            self.assertEqual(item["target"], expected)
+
+    def test_vma50_above_average_still_obeys_volatility_limit(self):
+        s = bars(190)
+        for i, b in enumerate(s[-50:]):
+            price = 17.5 if i % 2 else 16.5
+            b.update(close=price, high=max(price,b["open"]), low=min(price,b["open"]))
+        p = bench.propose({C:s}, {C:quote(C,s)}, portfolio(100), s[-1]["date"], "vma50")
+        item = p["items"][0]
+        self.assertGreater(item["score_bp"], 10)
+        self.assertGreater(item["volatility"], 4)
+        self.assertEqual(item["target"], 0)
+        self.assertIn("波动率", item["reason"])
+
     def test_unknown_method_never_runs(self):
         for key in ("ridge", "unknown", None, []):
             with self.assertRaises(ValueError):
@@ -87,6 +115,17 @@ class ProposalTests(unittest.TestCase):
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_vma50_replay_charges_fees_and_ignores_future_shock(self):
+        s = bars(bench.MIN_BARS + bench.PERIOD)
+        day = s[-1]["date"]
+        result = bench.evaluate({C:s}, day, "vma50")
+        future = dict(s[-1], date="2099-01-01", open=1, close=1, low=1, high=1)
+        self.assertEqual(result, bench.evaluate({C:s+[future]}, day, "vma50"))
+        stats = result["windows"][0]["strategies"]
+        # 单调上涨时过滤器始终放行，逐笔费用和净收益应与原模型一致。
+        self.assertGreater(stats["candidate"]["fees"], 0)
+        self.assertEqual(stats["candidate"], stats["ridge"])
+
     def test_eligibility_checks_multiple_windows_and_activity(self):
         def window(candidate, drawdown=2, trades=1):
             return dict(strategies=dict(candidate=dict(return_pct=candidate, max_drawdown_pct=drawdown,

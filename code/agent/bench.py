@@ -1,5 +1,6 @@
 """单候选分段回放。以下是预先固定的量价启发式，未经寻优，不能视为原论文复现。"""
 
+from decimal import Decimal
 from statistics import fmean
 
 from . import planner
@@ -8,7 +9,8 @@ from .validation import MIN_BARS, WEIGHT, WINDOW
 
 BENCH_VERSION = "bench-v1"  # 方法、回放口径或筛选规则变化时同步升版。
 METHODS = {"buffer": "持仓缓冲", "vol_scale": "逆波动降仓",
-           "trend": "中期量价趋势", "ensemble": "均值与岭回归等权"}
+           "trend": "中期量价趋势", "ensemble": "均值与岭回归等权",
+           "vma50": "50 日均线过滤"}
 PERIOD = 60
 
 
@@ -17,7 +19,7 @@ def _check(method):
         raise ValueError("研究方法未登记")
 
 
-def _signals(series, quotes, day, cache):
+def _signals(series, quotes, day, cache, method=None):
     """同日同股只拟合一次。缓存仅在同一份快照内共享，键为证券和特征日期。"""
     signals = []
     for code in planner.POOL:
@@ -49,6 +51,11 @@ def _signals(series, quotes, day, cache):
         row.update(close=bars[-1]["close"], volatility=round(now[4]*100, 3),
                    trend=now[2] > 0 and flow > 0, fitted=fitted,
                    days=WINDOW, start=bars[inds.start]["date"], end=day)
+        if method == "vma50":
+            # Brock、Lakonishok 与 LeBaron（1992），Simple Technical Trading Rules
+            # and the Stochastic Properties of Stock Returns，表 II。按十进制比较，避免平价误判。
+            closes = [Decimal(str(b["close"])) for b in bars[-50:]]
+            row["above_ma50"] = closes[-1] * 50 > sum(closes)
     return signals
 
 
@@ -59,6 +66,8 @@ def _plan(signals, account, day, method):
     slots = 4
     for signal in signals:
         item = dict(signal)
+        if method != "vma50":
+            item.pop("above_ma50", None)
         items.append(item)
         qty = held.get(item["code"], 0)
         item.update(qty=qty, target=qty, reason="历史或当日收盘数据不足，保留仓位")
@@ -88,6 +97,8 @@ def _plan(signals, account, day, method):
             x["reason"] = "20 日波动率高于 4%"
         elif method == "trend" and not x["trend"]:
             x["reason"] = "20 日动量和涨跌日量差未同时为正"
+        elif method == "vma50" and not x["above_ma50"]:
+            x["reason"] = "收盘价未高于 50 日均线"
         elif slots <= 0:
             x["reason"] = "模拟名额已满"
         else:
@@ -107,7 +118,7 @@ def _plan(signals, account, day, method):
 def propose(series, quotes, account, day, method):
     """只生成目标。研究程序无权提交委托。"""
     _check(method)
-    return _plan(_signals(series, quotes, day, {}), account, day, method)
+    return _plan(_signals(series, quotes, day, {}, method), account, day, method)
 
 
 def _compare(windows):
@@ -143,7 +154,7 @@ def evaluate(series, day, method):
     cache = {}
 
     def decide(hist, quotes, accounts, date):
-        signals = _signals(hist, quotes, date, cache)
+        signals = _signals(hist, quotes, date, cache, method)
         plans = {k: _plan(signals, a, date, method if k == "candidate" else k)
                  for k, a in accounts.items()}
         return [dict(code=c, targets={k:p["items"][i]["target"] for k, p in plans.items()})
