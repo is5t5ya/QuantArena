@@ -99,7 +99,7 @@ def _quotes(today, hist, statuses, at, opening):
     return quotes
 
 
-def replay(series, names, day, decide, window=60):
+def replay(series, names, day, decide, window=60, *, labels=None):
     """window 为已完成交易日数，另含期初零点。旧参数 names 仅保留调用兼容性。
 
     可选日线字段 opening 存放北京时间 asof（YYYY-MM-DD HH:MM:SS）、名称 name、是否可交易 tradable。
@@ -107,6 +107,7 @@ def replay(series, names, day, decide, window=60):
     """
     if type(window) is not int or window < 1:
         raise ValueError("回放窗口须为正整数")
+    labels = NAMES if labels is None else labels
     # 取交易日并集。单一股票缺一天不能让其他策略跳到次次日才执行。
     calendar, statuses = {}, {}
     for code, rows in series.items():
@@ -137,14 +138,14 @@ def replay(series, names, day, decide, window=60):
             hist[code].append(row)
 
     initial = INITIAL / 100
-    curves = {key: [] for key in NAMES}
-    peaks = dict.fromkeys(NAMES, initial)
-    drawdowns = dict.fromkeys(NAMES, 0.0)
-    skipped = dict.fromkeys(NAMES, 0)
+    curves = {key: [] for key in labels}
+    peaks = dict.fromkeys(labels, initial)
+    drawdowns = dict.fromkeys(labels, 0.0)
+    skipped = dict.fromkeys(labels, 0)
     targets = {}
     with ExitStack() as stack:
         books = {}
-        for key in NAMES:
+        for key in labels:
             books[key] = Book(":memory:")
             stack.callback(books[key].close)
 
@@ -179,13 +180,13 @@ def replay(series, names, day, decide, window=60):
             targets = {
                 key: {i["code"]: i["targets"][key] for i in items
                       if i["code"] in close_quotes and len(hist[i["code"]]) >= WARMUP}
-                for key in NAMES
+                for key in labels
             }
 
     strategies = []
     for key, a in accounts.items():
         strategies.append(dict(
-            id=key, name=NAMES[key], total=a["total"], return_pct=a["return_pct"],
+            id=key, name=labels[key], total=a["total"], return_pct=a["return_pct"],
             max_drawdown_pct=round(100 * drawdowns[key], 4), curve=curves[key],
             trades=len(a["fills"]), fees=round(sum(f["fee"] for f in a["fills"]), 2),
             skipped=skipped[key]))
