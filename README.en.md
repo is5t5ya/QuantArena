@@ -1,8 +1,8 @@
-# QuantArena
+# QuantRivals
 
 [中文说明](README.md) · [MIT](LICENSE)
 
-QuantArena is a local paper-trading workbench for mainland Chinese A-share main-board stocks. Inspect intraday prices, moving averages and candlesticks, then compare a local model's order history with your own simulated trades. Each account has a separate ledger.
+QuantRivals is a local paper-trading workbench for mainland Chinese A-share main-board stocks. Inspect intraday prices, moving averages and candlesticks, then compare a local model's order history with your own simulated trades. Each account has a separate ledger.
 
 ![Watchlist and daily candlestick chart with synthetic data](docs/images/workbench.png)
 
@@ -15,8 +15,8 @@ The [local arena](http://127.0.0.1:8787/?view=arena) compares ridge regression, 
 Use Python 3.12 or later. The app needs no third-party Python packages. The quote feeds require a network connection.
 
 ```sh
-git clone https://github.com/is5t5ya/QuantArena.git
-cd QuantArena
+git clone https://github.com/is5t5ya/QuantRivals.git
+cd QuantRivals
 python -B main.py
 ```
 

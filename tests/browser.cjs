@@ -14,6 +14,8 @@ const url=isolated?'http://127.0.0.1:18787/':'http://127.0.0.1:8787/';
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(url);
   await page.locator('#loading').waitFor({state:'hidden'});
+  assert.equal(await page.locator('.brand h1').innerText(),'QuantRivals');
+  assert.equal(await page.title(),'量化工作台 · QuantRivals');
   async function screen(name){
    if(out){fs.mkdirSync(out,{recursive:true});await page.screenshot({path:path.join(out,name+'.png'),fullPage:true})}
   }
@@ -145,6 +147,7 @@ const url=isolated?'http://127.0.0.1:18787/':'http://127.0.0.1:8787/';
     await page.locator('#toast').waitFor({state:'hidden'});
     await click('[data-view="arena"]');
     await page.locator('#arena-content').waitFor();
+    assert.equal(await page.title(),'Agent 竞技场 · QuantRivals');
     assert.equal(await page.locator('#arena-scores tr').count(),4);
     assert.equal(await page.locator('#arena-forward tbody tr').count(),4);
     assert.equal(await page.locator('#arena-match tbody tr').count(),2);
@@ -176,6 +179,7 @@ const url=isolated?'http://127.0.0.1:18787/':'http://127.0.0.1:8787/';
     });
     await click('[data-view="us"]');
     await page.locator('#us-name').filter({hasText:'AAPL'}).waitFor();
+    assert.equal(await page.title(),'美股行情 · QuantRivals');
     await click('[data-ticker="NVDA"]');
     await click('[data-period="hour"]');
     await page.locator('#us-asof').filter({hasText:'16:00'}).waitFor();
@@ -186,6 +190,7 @@ const url=isolated?'http://127.0.0.1:18787/':'http://127.0.0.1:8787/';
     await page.locator('#arena-content').waitFor();
     await click('[data-view="workbench"]');
     await page.locator('#chart canvas').waitFor();
+    assert.equal(await page.title(),'量化工作台 · QuantRivals');
   }
   assert.deepEqual(errors,[]); console.log('browser tests passed');
  } finally {await br.close()}

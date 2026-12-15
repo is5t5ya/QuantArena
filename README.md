@@ -1,8 +1,8 @@
-# QuantArena · A 股模拟研究与美股行情
+# QuantRivals · 多策略量化研究与模拟交易
 
-[![离线测试](https://github.com/is5t5ya/QuantArena/actions/workflows/checks.yml/badge.svg)](https://github.com/is5t5ya/QuantArena/actions/workflows/checks.yml) [English](README.en.md) · [运行与模型](docs/运行与模型.md) · [开发任务](CONTRIBUTING.md) · [MIT](LICENSE)
+[![离线测试](https://github.com/is5t5ya/QuantRivals/actions/workflows/checks.yml/badge.svg)](https://github.com/is5t5ya/QuantRivals/actions/workflows/checks.yml) [English](README.en.md) · [运行与模型](docs/运行与模型.md) · [开发任务](CONTRIBUTING.md) · [MIT](LICENSE)
 
-在自己的电脑上跟踪沪深主板行情，用两个独立的模拟账户比较模型计划与手动决策。点开一次模拟成交，可以核对当时的报价、持仓和费用。收盘档案保留原始决策，后续模型变化不会重写它。
+在同一段 A 股行情中比较不同策略的表现，也可以用独立的手动模拟账户和模型对照。点开一次模拟成交，可以核对当时的报价、持仓和费用。收盘档案保留原始决策，后续模型变化不会重写它。
 
 ![工作台显示自选股、模拟账户、K 线、均线和成交量，画面为合成数据](docs/images/workbench.png)
 
@@ -25,8 +25,8 @@
 准备 Python 3.12 或更新版本和现代浏览器。运行只用标准库，获取行情需要网络。
 
 ```sh
-git clone https://github.com/is5t5ya/QuantArena.git
-cd QuantArena
+git clone https://github.com/is5t5ya/QuantRivals.git
+cd QuantRivals
 python -B main.py
 ```
 

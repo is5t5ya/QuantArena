@@ -279,7 +279,8 @@ function showView(view){
  $('history').hidden=us;
  document.querySelector('.brand .badge').textContent=us?'美股只读':'A 股模拟';
  choose('view-switch','view',view);
- document.title=us?'美股行情 · QuantArena':arena?'Agent 竞技场 · QuantArena':'量化工作台 · 沪深 A 股';
+ const title=us?'美股行情':arena?'Agent 竞技场':'量化工作台';
+ document.title=title+' · '+document.querySelector('.brand h1').textContent;
  clearTimeout(chartTimer);chartSerial++;requestKey='';
  UsMarket.close();
  if(us){
