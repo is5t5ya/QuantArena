@@ -17,6 +17,37 @@ def portfolio(qty=0):
 
 
 class ProposalTests(unittest.TestCase):
+    def test_ewma20_lag_half_life_and_budget(self):
+        self.assertIn("ewma20", frontier.RULES)
+        s = bars(190)
+        day = s[-1]["date"]
+        mass = sum(2 ** (-i/20) for i in range(160))
+        # 唯一一次上涨 8%，分别放在 T、T-1、T-21、窗口首日及窗口外。
+        for age in (-1, 0, 20, 159, 160):
+            with self.subTest(age=age):
+                for i, b in enumerate(reversed(s)):
+                    price = 16.2 if i <= age+1 else 15
+                    b.update(close=price, high=max(price,b["open"]), low=min(price,b["open"]))
+                args = ({C:s}, {C:quote(C,s)}, portfolio(), day)
+                item = bench.propose(*args, "ewma20")["items"][0]
+                expected = 8 * (2 ** (-age/20) / mass) ** .5 if 0 <= age < 160 else 0
+                self.assertEqual(item["end"], day)
+                self.assertAlmostEqual(item["ewma_pct"], expected)
+                self.assertGreater(item["score_bp"], 10)
+                self.assertEqual(item["target"], int(20000 / max(1, expected) / 1620) * 100)
+                self.assertEqual(item["score_bp"], planner.plan(*args)["items"][0]["score_bp"])
+
+    def test_ewma20_keeps_original_risk_veto(self):
+        s = bars(190)
+        for i, b in enumerate(s[-21:]):
+            price = 16 if i % 2 else 17
+            b.update(close=price, high=max(price,b["open"]), low=min(price,b["open"]))
+        item = bench.propose({C:s}, {C:quote(C,s)}, portfolio(100), s[-1]["date"], "ewma20")["items"][0]
+        self.assertGreater(item["score_bp"], 10)
+        self.assertGreater(item["volatility"], 4)
+        self.assertEqual((item["target"], item["delta"]), (0, -100))
+        self.assertIn("波动率", item["reason"])
+
     def test_vma50_uses_exact_trailing_window_and_strict_comparison(self):
         self.assertIn("vma50", frontier.RULES)
         s = bars(190)
@@ -115,6 +146,24 @@ class ProposalTests(unittest.TestCase):
 
 
 class EvaluationTests(unittest.TestCase):
+    def test_ewma20_costs_and_future_isolation(self):
+        s = bars(bench.MIN_BARS + bench.PERIOD)
+        for i, b in enumerate(s):
+            if i % 2:
+                b.update(close=b["open"]*.98, low=b["open"]*.98)
+        day = s[-1]["date"]
+        result = bench.evaluate({C:s}, day, "ewma20")
+        future = dict(s[-1], date="2099-01-01", open=1, close=1, high=1, low=1)
+        self.assertEqual(result, bench.evaluate({C:s+[future]}, day, "ewma20"))
+        stats = result["windows"][0]["strategies"]
+        candidate = stats["candidate"]
+        self.assertGreater(candidate["fees"], 0)
+        self.assertAlmostEqual(candidate["fees"], candidate["turnover_pct"] * .5, delta=.15)
+        self.assertLess(candidate["turnover_pct"], stats["ridge"]["turnover_pct"])
+        control = bench.evaluate({C:s}, day, "vol_scale")["windows"][0]["strategies"]
+        for key in ("ridge", "shrink", "equal"):
+            self.assertEqual(stats[key], control[key])
+
     def test_vma50_replay_charges_fees_and_ignores_future_shock(self):
         s = bars(bench.MIN_BARS + bench.PERIOD)
         day = s[-1]["date"]

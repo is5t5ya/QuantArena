@@ -1,6 +1,7 @@
 """单候选分段回放。以下是预先固定的量价启发式，未经寻优，不能视为原论文复现。"""
 
 from decimal import Decimal
+from math import sqrt
 from statistics import fmean
 
 from . import planner
@@ -10,13 +11,26 @@ from .validation import MIN_BARS, WEIGHT, WINDOW
 BENCH_VERSION = "bench-v1"  # 方法、回放口径或筛选规则变化时同步升版。
 METHODS = {"buffer": "持仓缓冲", "vol_scale": "逆波动降仓",
            "trend": "中期量价趋势", "ensemble": "均值与岭回归等权",
-           "vma50": "50 日均线过滤"}
+           "vma50": "50 日均线过滤", "ewma20": "指数加权波动降仓"}
 PERIOD = 60
 
 
 def _check(method):
     if not isinstance(method, str) or method not in METHODS:
         raise ValueError("研究方法未登记")
+
+
+def _ewma20_pct(bars):
+    """Harvey 等（2018）The Impact of Volatility Targeting，表 5、注 8。
+
+    T 收盘决策，下一交易日开盘模拟。缩仓估计截止 T−1，固定取八个半衰期。
+    """
+    decay = 2 ** (-1/20)
+    squared = mass = 0.
+    for a, b in zip(bars[-162:-2], bars[-161:-1]):
+        squared = decay * squared + (b["close"]/a["close"] - 1) ** 2
+        mass = decay * mass + 1
+    return 100 * sqrt(squared / mass)
 
 
 def _signals(series, quotes, day, cache, method=None):
@@ -51,6 +65,8 @@ def _signals(series, quotes, day, cache, method=None):
         row.update(close=bars[-1]["close"], volatility=round(now[4]*100, 3),
                    trend=now[2] > 0 and flow > 0, fitted=fitted,
                    days=WINDOW, start=bars[inds.start]["date"], end=day)
+        if method == "ewma20":
+            row["ewma_pct"] = _ewma20_pct(bars)
         if method == "vma50":
             # Brock、Lakonishok 与 LeBaron（1992），Simple Technical Trading Rules
             # and the Stochastic Properties of Stock Returns，表 II。按十进制比较，避免平价误判。
@@ -66,6 +82,8 @@ def _plan(signals, account, day, method):
     slots = 4
     for signal in signals:
         item = dict(signal)
+        if method != "ewma20":
+            item.pop("ewma_pct", None)
         if method != "vma50":
             item.pop("above_ma50", None)
         items.append(item)
@@ -104,6 +122,8 @@ def _plan(signals, account, day, method):
         else:
             if method == "vol_scale" and vol > 1:
                 budget /= vol  # 波动率的单位为百分数。只缩仓，不放大基准仓位。
+            elif method == "ewma20":
+                budget /= max(1., x["ewma_pct"])
             target = int(budget / (100*x["close"])) * 100
             if keep and x["score_bp"] <= 10:
                 target = min(target, x["qty"])
