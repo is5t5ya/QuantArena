@@ -10,9 +10,9 @@
 <header class="top"><div class="wrap row between">
   <div class="row brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><h1>QuantRivals</h1><span class="badge">A 股模拟</span></div>
   <nav class="switch" id="view-switch" aria-label="量化研究视图">
-    <button type="button" id="view-workbench" data-view="workbench" aria-controls="workbench" aria-pressed="true">行情工作台</button>
-    <button type="button" id="view-arena" data-view="arena" aria-controls="arena" aria-pressed="false">Agent 竞技场</button>
-    <button type="button" id="view-us" data-view="us" aria-controls="us" aria-pressed="false">美股行情</button>
+    <button type="button" id="view-us" data-view="us" aria-controls="us" aria-pressed="false">美股研究</button>
+    <button type="button" id="view-workbench" data-view="workbench" aria-controls="workbench" aria-pressed="true">A 股工作台</button>
+    <button type="button" id="view-arena" data-view="arena" aria-controls="arena" aria-pressed="false">A 股竞技场</button>
   </nav>
   <div class="row tools"><span class="status" id="session">正在连接</span>
     <select aria-label="查看日终档案" id="history"><option value="">最新行情</option></select>
@@ -168,14 +168,22 @@
   </div>
 </main>
 <main class="wrap" id="us" hidden>
-  <section class="panel graph">
+  <div id="us-notice" role="status">正在读取美元账户…</div>
+  <section class="summary panel" aria-label="美元前瞻模拟账户">
     <div class="row between">
-      <div id="us-symbols" class="switch" role="group" aria-label="美股标的">
-        <button data-ticker="AAPL">AAPL</button><button data-ticker="MSFT">MSFT</button>
-        <button data-ticker="NVDA">NVDA</button><button data-ticker="TSLA">TSLA</button>
-      </div>
-      <span class="subtle">美东时间 · 美元计价 · 仅查看行情</span>
+      <div class="row"><h2>美元模拟</h2><select id="us-book" aria-label="选择美元模拟账户"><option value="rivals">多空评议</option></select>
+        <span id="us-status" class="badge">等待数据</span></div>
+      <span id="us-time" class="subtle"></span>
     </div>
+    <div class="figures" id="us-figures"></div>
+  </section>
+  <div class="layout us-layout">
+    <aside class="watch panel">
+      <div class="row between space"><h2>美股观察池</h2><small id="us-count"></small></div>
+      <div class="stockhdr"><span>标的 / 行业</span><span>估值价</span><span>目标股数</span></div>
+      <div id="us-symbols" class="stocklist" role="group" aria-label="美股标的"></div>
+    </aside>
+  <section class="panel graph">
     <div class="row between quote us-heading">
       <div class="row quote-left"><h2 id="us-name"></h2><b id="us-price"></b><span id="us-change"></span></div>
       <span id="us-asof" class="subtle"></span>
@@ -191,7 +199,20 @@
     <div class="plotbox"><div id="us-chart"></div><span id="us-loading" role="status">正在读取美股行情…</span></div>
     <div class="row between info"><span id="us-origin"></span><span>滚轮缩放 · 拖动查看 · 双击复位</span></div>
   </section>
-  <footer><span>美股常规交易时段 · 报价可能延迟</span><span>按需每分钟更新 · 不进入 A 股账户或模型</span></footer>
+  </div>
+  <section class="panel review us-review">
+    <div class="row between review-head">
+      <div class="tabs" id="us-tabs" role="group" aria-label="美元研究明细">
+        <button data-section="plan" aria-pressed="true">Agent 评议</button>
+        <button data-section="orders">委托与持仓</button>
+        <button data-section="live">前瞻对照</button>
+        <button data-section="history">历史回放</button>
+      </div>
+      <span class="subtle" id="us-context"></span>
+    </div>
+    <div id="us-details"></div>
+  </section>
+  <footer><span>常规时段 · 美东时间 · 美元 · 行情可能延迟</span><span>仅本地模拟 · 不接券商 · 与 A 股独立记账</span></footer>
 </main>
 <dialog id="ticket">
   <form id="ticketform">
@@ -207,6 +228,8 @@
 </dialog>
 <dialog id="about">
  <div class="row between"><h2>运行说明</h2><button class="icon close" aria-label="关闭说明">×</button></div>
+ <h3>美股研究</h3><p>五本独立模拟账本各从 10 万美元开始。收盘 20 分钟后核对数据，在下次开盘前冻结计划。开盘后半小时内收到有效报价时，按当日开盘价模拟，逾期取消。整股交易，单边示例成本 0.05%，卖出款待结算。维持本机服务联网运行。</p>
+ <p>图表和账户用不同数据源，均可能延迟。评议使用可追溯的规则，财报、新闻及利率仅用于前瞻模拟。历史回放采用固定样本、不复权价格，不计分红，存在选样偏差。以下为 A 股工作台说明。</p>
  <h3>数据与时钟</h3><p>交易时段，前台图表约每 5 秒查询所选股票，模拟账户约每 10 秒获取批量报价。以北京时间的源更新时间为准，公开行情可能延迟。60 分 K 标注时段结束时间，未收线的价格、成交量为暂估，午休期间不生成新柱。无小时数据的旧档案不会补入最新行情。</p>
  <h3>两个模拟账户</h3><p>初始资金各 10 万元，分别记账。手动委托不会影响 Agent。撮合采用 60 秒内同一时段的有效行情，触及普通主板涨跌停不撮合。买入按整手，遵循普通股票当日买入当日不可卖。未模拟滑点、排队、真实税费和分红除权。</p>
  <h3>本地 Agent</h3><p>固定样本池与个人自选分开。程序用六个量价特征做滚动岭回归，模型分值用于比较实验，不代表确定收益或胜率。1 bp 等于 0.01 个百分点。当前未使用新闻或大语言模型。</p>

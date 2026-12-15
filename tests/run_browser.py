@@ -6,11 +6,13 @@ import threading
 from datetime import timedelta
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.parse import urlparse, parse_qs
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parent))
 from main import Handler, Service, ThreadingHTTPServer
 from test_cycle import FakeFeed, FRIDAY, MONDAY, SYMBOL
+import us_fixture
 
 
 class BrowserFeed(FakeFeed):
@@ -49,6 +51,17 @@ class BrowserService(Service):
 
 class TestHandler(Handler):
     def dispatch(self):
+        if self.path.startswith("/api/us/chart?"):
+            args=parse_qs(urlparse(self.path).query)
+            k=args["code"][0]
+            hourly=args["period"][0]=="hour"
+            rows=self.server.us_rows[k][-240:]
+            bar=rows[-1]
+            label=bar["date"]+(" 16:00" if hourly else "")
+            return self.send_body(200,dict(code=k,name="合成样本",source="合成行情",asof=label,
+                warnings=["测试账户，结果仅用于界面演示"],daily=[] if hourly else rows,
+                hourly=[dict(bar,time="16:00")] if hourly else [],
+                quote=dict(code=k,asof=label,price=bar["close"],prev=rows[-2]["close"])))
         if self.path=="/api/fixture":
             return self.send_body(200,{"fixture":True,"hour_reads":self.server.service.feed.hour_reads})
         if self.command=="POST" and self.path=="/api/fixture/lunch":
@@ -63,6 +76,7 @@ def run():
     feed.rows["600001"]=feed.rows[SYMBOL]
     with TemporaryDirectory(dir=HERE) as d, patch("service.now_cn",return_value=FRIDAY) as clock:
         app=BrowserService(d,feed)
+        us_rows=us_fixture.stage(app.us)
         app.refresh()
         app.after_close()
         app.arena.advance(FRIDAY.date().isoformat(),feed.data,FRIDAY)
@@ -76,11 +90,13 @@ def run():
             app.trial.advance(FRIDAY.date().isoformat(),feed.data,clock.return_value)
         with ThreadingHTTPServer(("127.0.0.1",18787),TestHandler) as server:
             server.service=app
+            server.us_rows=us_rows
             server.clock=clock
             thread=threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()
             try:
-                subprocess.run(["node",str(HERE/"browser.cjs"),"fixture"],check=True)
+                with patch("us_service.sources.utc",return_value=us_fixture.BEFORE):
+                    subprocess.run(["node",str(HERE/"browser.cjs"),"fixture"],check=True)
             finally:
                 server.shutdown()
                 thread.join()

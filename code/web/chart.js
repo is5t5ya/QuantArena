@@ -560,7 +560,8 @@
         const trades = active.fills;
         if (trades.length) {
           const f = trades[0];
-          const desc = (f.side === 'buy' ? '买入 ' : '卖出 ') + f.qty + ' 股 · ' + fmt(f.price) + ' 元' +
+          const desc = (f.side === 'buy' ? '买入 ' : '卖出 ') + f.qty + ' 股 · ' + fmt(f.price) +
+            (f.currency === 'USD' ? ' 美元' : ' 元') +
             (trades.length > 1 ? ' 等 ' + trades.length + ' 笔' : '');
           const tw = measure(desc) + 16;
           const tx = clamp(xx + 10 + tw > right ? xx - tw - 10 : xx + 10, 0, w - tw);

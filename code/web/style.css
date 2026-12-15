@@ -298,3 +298,65 @@ dialog .err{color:var(--rise)}dialog button.primary{width:100%;min-height:40px}#
  #arena td:nth-child(4){text-align:left}
  #arena td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:11px}
 }
+
+/* 美股观察池与美元账本 */
+#us-notice{background:#fff7e5;border:1px solid #f6dfa7;color:#885309;border-radius:9px;padding:10px 14px;font-size:13px}
+#us .us-heading{margin:0 0 13px}
+#us .us-layout{align-items:stretch}
+#us .plotbox{height:clamp(340px,43vh,555px)}
+#us .watch{position:relative}
+#us .stock{min-height:48px;padding-block:6px}
+#us .stock small{font-family:inherit;font-size:11px}
+#us .stockhdr,#us .stock{grid-template-columns:1.05fr 1fr .95fr}
+#us .us-size{font-weight:600;color:var(--blue)}
+#us-book{color:var(--blue);background:var(--tint);border-color:#d3e2fb;font-weight:600}
+#us-details{padding:1px 20px 16px;font-size:13px;line-height:1.65}
+#us-details h3{margin:16px 0 3px;font-size:15px}
+#us-details td:last-child,#us-details th:last-child{text-align:right}
+#us-details .explain{margin:0;padding:5px 0}
+#us-details summary{cursor:pointer;color:var(--blue);font-size:13px}
+#us-details details{padding:11px 0;border-top:1px solid var(--line);margin-top:10px;overflow-wrap:anywhere}
+#us-details details p{margin:4px 0}
+#us-details a{color:var(--blue);text-underline-offset:3px;text-decoration:none}
+#us-details a:hover{text-decoration:underline}
+#us-details .us-decision{margin:15px 0 12px}
+#us-details .us-decision h3{margin:0}
+.us-opinions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.us-opinions>div{padding:12px 14px;border-radius:8px;background:#f7f9fc}
+.us-opinions b{display:block;font-size:13px;margin-bottom:4px;color:var(--rise)}
+.us-opinions div:nth-child(2) b{color:var(--fall)}
+.us-opinions div:last-child b{color:var(--blue)}
+.us-sources{margin:12px 0}
+.us-sources>div{display:grid;grid-template-columns:95px 1fr;gap:5px;padding:4px 0}
+#us-legend{display:flex;flex-wrap:wrap;gap:6px 15px;margin:9px 0;font-size:12px}
+#us-legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
+#us-returns{display:block;width:100%;height:224px;touch-action:pan-y}
+.us-validation{padding:10px 14px;background:var(--tint);border-radius:8px;margin:10px 0}
+@media(min-width:891px){
+ #us-symbols{position:absolute;inset:88px 0 0;overflow-y:auto;scrollbar-width:thin}
+}
+@media(max-width:890px){
+ #us .us-layout{grid-template-columns:minmax(0,1fr)}
+ #us .watch{display:block}
+ #us-symbols{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+ #us-symbols .stock{grid-template-columns:1fr auto;flex:0 0 auto;width:auto;min-width:118px;padding:6px 10px}
+ #us .plotbox{height:clamp(310px,39vh,440px)}
+ #us-details{padding:1px 12px 10px}
+ .us-opinions{grid-template-columns:1fr;gap:6px}
+ .us-opinions>div{padding:8px 10px}
+ #us-tabs{gap:14px;width:100%;justify-content:space-between}
+ .us-review .review-head{gap:0;align-items:center}
+ #us-context{padding-top:5px}
+}
+@media(max-width:590px){
+ #us .stockhdr{display:none}
+ #us .plotbox{height:305px}
+ #us #us-price{font-size:21px}
+ #us-tabs{gap:3px}
+ #us-tabs button{font-size:12px;padding:10px 0;white-space:nowrap}
+ #us #us-time{font-size:11px}
+ #us .summary h2{font-size:14px}
+ #us .figures strong{font-size:clamp(13px,3.7vw,18px)}
+ #us-returns{height:185px}
+ .us-sources>div{grid-template-columns:78px 1fr}
+}
