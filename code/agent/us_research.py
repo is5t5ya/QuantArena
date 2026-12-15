@@ -1,0 +1,207 @@
+"""美股固定样本。收盘量价基线、带证据的多空评议与次日开盘历史实验。"""
+from datetime import datetime
+import math
+
+from agent import planner
+from agent.validation import WINDOW, MIN_BARS
+from core import us_book as cash
+from markets import us_calendar as cal
+from markets.us_symbols import ISSUERS, POOL, SYMBOLS
+
+VERSION = "us-v1"
+LIVE = {"rivals": "多空评议", "ridge": "纯量价", "equal": "同池等权", "SPY": "标普 500 · SPY", "QQQ": "纳指 100 · QQQ"}
+TESTS = {"shrink": "四分之一收缩", "buffer": "持仓缓冲", "vol_scale": "逆波动降仓",
+         "trend": "中期量价趋势", "ensemble": "均值与岭回归等权"}
+HISTORY = {k: v for k, v in LIVE.items() if k != "rivals"} | TESTS
+LENGTH = 480
+DAYS = 240
+
+
+def panel(series, day):
+    """仅使用截至 day 已收线且交易日连续的日线，暂停处理异常跳空和疑似拆股。"""
+    if not cal.trading(day):
+        raise ValueError("非美股交易日")
+    dates = [day]
+    for _ in range(LENGTH - 1):
+        dates.append(cal.shift(dates[-1], -1))
+    dates.reverse()
+    closed = {}
+    for k in SYMBOLS:
+        rows = [x for x in series.get(k, ()) if x["date"] <= day and not x.get("provisional")][-LENGTH:]
+        if [x["date"] for x in rows] != dates:
+            raise ValueError(k + " 日线缺失、未收线或交易日不一致")
+        if any(not (x["volume"] > 0 and 0 < x["low"] <= min(x["open"], x["close"])
+                    <= max(x["open"], x["close"]) <= x["high"] < math.inf) for x in rows):
+            raise ValueError(k + " 存在无效价格或成交量")
+        if any(abs(b["open"] / a["close"] - 1) > .45 for a, b in zip(rows, rows[1:])):
+            raise ValueError(k + " 异常跳空，需核对公司行动")
+        closed[k] = rows
+    return closed
+
+
+def signals(series, t, cache):
+    """价格特征最晚到 t，最后一个训练标签使用 t−1 和 t 两次开盘。"""
+    if t < MIN_BARS - 1:
+        raise ValueError("训练窗口不足")
+    result = {}
+    for k in POOL:
+        rows = series[k]
+        x = cache.setdefault(k, {})
+        start = t - WINDOW - 1
+        for i in range(start, t+1):
+            if i not in x:
+                x[i] = planner.features(rows[:i+1], i)
+        ys = [rows[i+2]["open"]/rows[i+1]["open"]-1 for i in range(start, t-1)]
+        model = planner.fit([x[i] for i in range(start, t-1)], ys, x[t])
+        flow = sum(b["volume"]*((b["close"] > a["close"])-(b["close"] < a["close"]))
+                   for a,b in zip(rows[t-20:t], rows[t-19:t+1]))
+        strongest = sorted(range(len(model.contributions)), key=lambda i: -abs(model.contributions[i]))[:2]
+        result[k] = dict(code=k, name=SYMBOLS[k], sector=ISSUERS[k][1], price=rows[t]["close"],
+                         score=model.predict_bp(), mean=model.intercept*10000,
+                         shrink=model.predict_bp(.25), ensemble=model.predict_bp(.5),
+                         vol=round(x[t][4]*100, 3), trend=x[t][2] > 0 and flow > 0,
+                         drivers=[dict(name=planner.FACTORS[i], bp=round(model.contributions[i]*10000, 2))
+                                  for i in strongest])
+    return result
+
+
+def debate(signal, evidence, frozen_at):
+    """正方给出持有依据，反方可质询。独立资料只影响风险预算，不改写量价预测。"""
+    limit = datetime.fromisoformat(frozen_at)
+    stock = evidence["assets"][signal["code"]]
+    items = {"财报": stock["finance"], "新闻": stock["news"], "利率": evidence["macro"]}
+    bull, bear, missing = [], [], []
+    name = f"量价预测 {signal['score']:+.2f} bp"
+    (bull if signal["score"] > 10 else bear).append(name)
+    net = 0
+    for label, item in items.items():
+        observed = datetime.fromisoformat(item["observed"])
+        publications = [r["published"] for r in item.get("items", [])]
+        if item.get("published"):
+            publications.append(item["published"])
+        if observed > limit or any(datetime.fromisoformat(ts) > observed for ts in publications):
+            raise ValueError("资料发布时间或观察时间晚于冻结时点")
+        if item.get("missing"):
+            missing.append(label)
+            continue
+        vote = item["vote"]
+        net += vote
+        if vote:
+            reason = {"财报": "季度净利润改善" if vote > 0 else "季度净利润下降或亏损",
+                      "新闻": "标题偏正面" if vote > 0 else "标题偏负面",
+                      "利率": "10 年期美债收益率 20 期上升至少 25 bp"}[label]
+            (bull if vote > 0 else bear).append(reason)
+    if signal["vol"] > 4:
+        bear.append("近期波动超过上限")
+    factor = 0 if net <= -2 else .5 if net < 0 or len(missing) >= 2 else 1.
+    verdict = {0: "净反对票至少两票，否决", .5: "净反对一票或资料不足，预算减半",
+               1.: "未触发额外降仓"}[factor]
+    return dict(bull=bull, bear=bear, missing=missing, net=net, factor=factor, verdict=verdict)
+
+
+def allocate(method, scores, book, prices, reviews=None):
+    """纯量价和多空评议采用相同候选顺序与限额，评议只能缩减对应标的。"""
+    total = cash.balance(book, prices)
+    size, reasons = {}, {}
+    if method in ("SPY", "QQQ", "equal"):
+        if book["count"]:
+            return {k:p["qty"] for k, p in book["positions"].items()}, reasons
+        keys = POOL if method == "equal" else [method]
+        budget = total * .8 / len(keys) if method == "equal" else total / (1 + cash.COST_BP/10000)
+        return {k:int(budget // cash.cents(prices[k])) for k in keys}, reasons
+    if method not in ("rivals", "ridge", *TESTS):
+        raise ValueError("未知的美股方法")
+    held = book["positions"]
+    field = method if method in ("shrink", "ensemble") else "score"
+    priority = sorted(POOL, key=lambda k: (method=="buffer" and k not in held, -scores[k][field], k))
+    sectors = {}
+    slots = 0
+    for k in priority:
+        s = scores[k]
+        keep = method == "buffer" and k in held
+        if s[field] <= (0 if keep else 10):
+            reason = "量价预测未过门槛"
+        elif s["vol"] > 4:
+            reason = "20 日波动率超过 4%"
+        elif method == "trend" and not s["trend"]:
+            reason = "趋势和量差未同时为正"
+        elif slots >= 4:
+            reason = "已选满四个候选"
+        elif sectors.get(s["sector"], 0) >= 2:
+            reason = "行业名额已满"
+        else:
+            slots += 1
+            sectors[s["sector"]] = sectors.get(s["sector"], 0)+1
+            factor = 1.
+            if method == "rivals":
+                factor = reviews[k]["factor"]
+            if method == "vol_scale" and s["vol"] > 1:
+                factor = 1./s["vol"]
+            qty = int(total*.2*factor // cash.cents(prices[k]))
+            if keep and s[field] <= 10:
+                qty = min(held[k]["qty"], qty)
+            if qty:
+                size[k] = qty
+            reason = f"入选，目标预算 {20*factor:g}%" if factor else "评议否决，不递补"
+        reasons[k] = reason
+    return size, reasons
+
+
+def plan(series, books, evidence, frozen_at):
+    t = len(series["SPY"])-1
+    day = series["SPY"][t]["date"]
+    if (day != evidence["day"] or evidence["macro"].get("day", day) > day
+            or datetime.fromisoformat(evidence["at"]) > datetime.fromisoformat(frozen_at)):
+        raise ValueError("研究资料与决策时点不匹配")
+    prices = {k:rows[t]["close"] for k,rows in series.items()}
+    scores = signals(series, t, {})
+    reviews = {k:debate(s, evidence, frozen_at) for k,s in scores.items()}
+    queues, targets = {}, {}
+    for method in LIVE:
+        target, reasons = allocate(method, scores, books[method], prices, reviews)
+        targets[method] = target
+        queues[method] = cash.orders(books[method], target)
+        if method == "rivals":
+            for k in POOL:
+                reviews[k].update(reason=reasons[k], target=target.get(k,0))
+    return dict(day=day, execute_on=cal.shift(day), frozen_at=frozen_at, version=VERSION,
+                scores=scores, reviews=reviews, evidence=evidence, targets=targets, orders=queues)
+
+
+def replay(series):
+    """连续 240 次开盘。历史没有当时已知的财报、新闻与利率快照，禁止模拟多空评议。"""
+    n = len(series["SPY"])
+    first = n-DAYS-1
+    books = {m:cash.new() for m in HISTORY}
+    cache, curve, errors = {}, [], []
+    for t in range(first, n-1):
+        scores = signals(series, t, cache)
+        last = {k:v[t]["close"] for k,v in series.items()}
+        bars = {k:v[t+1] for k,v in series.items()}
+        day = bars["SPY"]["date"]
+        prices = {k:b["close"] for k,b in bars.items()}
+        point = {"day": day}
+        for m, book in books.items():
+            target, _ = allocate(m, scores, book, last)
+            cash.execute(book, day, cash.orders(book, target), bars)
+            point[m] = cash.mark(book, day, prices)
+        curve.append(point)
+        if t+2 < n:
+            for k,s in scores.items():
+                realized = (series[k][t+2]["open"]/bars[k]["open"]-1)*10000
+                errors.append({key:(realized-s[key])**2 for key in ("mean","score","shrink")})
+    base = math.fsum(x["mean"] for x in errors)
+    validation = {key:round(100*(1-math.fsum(x[key] for x in errors)/base), 4) if base else None
+                  for key in ("score","shrink")}
+    results = {}
+    for m, book in books.items():
+        data = cash.snapshot(book, prices, day)
+        data.pop("positions")
+        data["windows"] = []
+        for i in range(0, DAYS, 60):
+            current = curve[i+59][m]
+            prev = curve[i-1][m] if i else 0
+            data["windows"].append(round(100*((100+current)/(100+prev)-1), 3))
+        results[m] = data
+    return dict(start=curve[0]["day"], end=curve[-1]["day"], days=DAYS, metrics=results,
+                validation=dict(**validation, count=len(errors)), curve=curve)

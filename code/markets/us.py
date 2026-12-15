@@ -1,17 +1,21 @@
-"""美股常规时段的本机只读图表。仅按需取数，不向模拟账户提供成交报价。"""
+"""美股常规时段行情。看盘缓存与日频研究输入分开。"""
 
 from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 import json
 import math
+import re
 from threading import Lock
 from time import monotonic
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .cn import MarketDataError, _read
+from .us_calendar import EARLY as _EARLY
+from .us_symbols import SYMBOLS
+from . import us_calendar as cal
 
 
-SYMBOLS = {"AAPL": "苹果", "MSFT": "微软", "NVDA": "英伟达", "TSLA": "特斯拉"}
+_NASDAQ = {"AAPL", "MSFT", "NVDA", "TSLA"}
 _PERIODS = {"day": 101, "hour": 60}
 _BJT = timezone(timedelta(hours=8))
 _EAST = "东方财富"
@@ -22,7 +26,6 @@ _LOCKS = {(c, p): Lock() for c in SYMBOLS for p in _PERIODS}
 _ENDPOINT = "https://63.push2his.eastmoney.com/api/qt/stock/kline/get"
 _SINA_BASE = "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService."
 _ERRORS = (OSError, HTTPException, ValueError, KeyError, AttributeError, TypeError, OverflowError)
-_EARLY = {"2026-11-27", "2026-12-24", "2027-11-26", "2028-07-03", "2028-11-24"}
 _HOURLY = ("10:30", "11:30", "12:30", "13:00", "13:30", "14:30", "15:30", "16:00")
 
 try:
@@ -47,11 +50,11 @@ def _eastern(stamp):
     return utc.astimezone(timezone(timedelta(hours=-4 if daylight else -5)))
 
 
-def _bars(lines, hourly, now, source):
+def _bars(lines, hourly, now, source, limit=240):
     """两源日线已用交易日。东财时线标北京时间，新浪时线标美东时间。"""
     bars = []
     previous_end = None
-    for line in lines[-240:]:
+    for line in lines[-limit:]:
         if source == _EAST:
             stamp, op, close, high, low, volume = line.split(",")
         else:
@@ -111,6 +114,43 @@ def _sina(code, period):
     return json.loads(_read(_SINA_BASE + path + "symbol=" + code.lower()))
 
 
+def history(code, now):
+    """固定来源，避免历史拼接口径变化。盘中当日柱只允许用于读取开盘和标记市值。"""
+    if code not in SYMBOLS:
+        raise ValueError("标的不在美股研究池")
+    return _bars(_sina(code, "day"), False, now, _SINA, limit=481)
+
+
+def batch():
+    """腾讯常规时段美元批量快照。源时间是纽约当地时间，开盘价按日固定。"""
+    raw = _read("https://qt.gtimg.cn/q=" + ",".join("us" + k for k in SYMBOLS))
+    return parse_quotes(raw, _eastern(datetime.now(timezone.utc)).replace(tzinfo=None))
+
+
+def parse_quotes(raw, now):
+    day = now.date().isoformat()
+    quotes = {}
+    if not cal.trading(day):
+        raise ValueError("美股休市")
+    for code, body in re.findall(r'v_us([A-Z]+)="([^"]+)"', raw.decode("gb18030")):
+        f = body.split("~")
+        if (code not in SYMBOLS or code in quotes or len(f) < 36 or f[2].split(".")[0] != code
+                or f[35] != "USD"):
+            raise ValueError("美股快照标的或币种错误")
+        at = datetime.fromisoformat(f[30])
+        if (not cal.opening(day) <= at <= min(now, cal.closing(day))
+                or now-at > timedelta(minutes=30)):
+            raise ValueError("等待当日有效的美股常规时段报价")
+        close, op, volume, high, low = map(float, (f[3],f[5],f[6],f[33],f[34]))
+        if not (0 < volume < math.inf and 0 < low <= min(op, close) <= max(op, close) <= high < math.inf):
+            raise ValueError("美股开盘价格或成交量无效")
+        quotes[code] = dict(date=day, asof=f[30], open=op, close=close, high=high, low=low,
+                            volume=int(volume), source="腾讯自选股")
+    if quotes.keys() != SYMBOLS.keys():
+        raise ValueError("美股报价不完整，保留最近估值")
+    return quotes
+
+
 def _snapshot(code, period, source, lines):
     fetched = datetime.now(timezone.utc).replace(microsecond=0)
     now = _eastern(fetched).replace(tzinfo=None)
@@ -121,7 +161,7 @@ def _snapshot(code, period, source, lines):
     last = bars[-1]
     label = last["date"] + (" " + last["time"] if hourly else "")
     warnings = ["美东时间，行情可能延迟，末根标签不代表最新成交时间。"]
-    if source == _SINA:
+    if source == _SINA and code in _NASDAQ:
         warnings.append("本次采用新浪备源，收盘价和成交量口径可能有别。")
     if last.get("provisional"):
         warnings.append("末根仍在形成，收线后可能修正。")
@@ -146,6 +186,8 @@ def chart(code, period="day"):
         if monotonic() - at >= _CACHE_SECONDS:
             stale = True
             for source, fetch in ((_EAST, _east), (_SINA, _sina)):
+                if source == _EAST and code not in _NASDAQ:
+                    continue
                 try:
                     fresh = _snapshot(code, period, source, fetch(code, period))
                 except _ERRORS:

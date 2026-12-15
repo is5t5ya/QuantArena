@@ -20,7 +20,7 @@ const arenaVisible=()=>!$('arena').hidden;
 const usVisible=()=>!$('us').hidden;
 const requestedView=()=>{
  const view=new URLSearchParams(location.search).get('view');
- return view==='us'?'us':view==='arena'||location.hash==='#arena'?'arena':'workbench';
+ return view==='workbench'?'workbench':view==='arena'||location.hash==='#arena'?'arena':'us';
 };
 const account=()=>state?.accounts[book];
 const chartPeriod=()=>mode==='hour'?'hour':'standard';
@@ -277,9 +277,9 @@ function showView(view){
  if((arena||us)&&$('ticket').open)$('ticket').close();
  $('workbench').hidden=arena||us;$('arena').hidden=!arena;$('us').hidden=!us;
  $('history').hidden=us;
- document.querySelector('.brand .badge').textContent=us?'美股只读':'A 股模拟';
+ document.querySelector('.brand .badge').textContent=us?'美元模拟':'A 股模拟';
  choose('view-switch','view',view);
- const title=us?'美股行情':arena?'Agent 竞技场':'量化工作台';
+ const title=us?'美股研究':arena?'Agent 竞技场':'量化工作台';
  document.title=title+' · '+document.querySelector('.brand h1').textContent;
  clearTimeout(chartTimer);chartSerial++;requestKey='';
  UsMarket.close();
@@ -297,7 +297,7 @@ $('view-switch').onclick=e=>{
  const view=e.target.closest('button')?.dataset.view;
  if(!view||!$(view).hidden)return;
  const url=new URL(location.href);
- if(view!=='workbench')url.searchParams.set('view',view);
+ if(view!=='us')url.searchParams.set('view',view);
  else url.searchParams.delete('view');
  url.hash='';
  history.pushState(null,'',url);
