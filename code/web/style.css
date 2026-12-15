@@ -113,7 +113,7 @@ dialog .err{color:var(--rise)}dialog button.primary{width:100%;min-height:40px}#
 @media(max-width:590px){#modes{flex:1;justify-content:space-between;min-width:228px}#scale{margin-left:auto}#basis.streaming,#basis.delayed{display:inline-block}}
 @media(max-width:420px){.review .tabs{gap:9px}.review .tabs button{font-size:12px;padding-inline:0}.tools{gap:3px}.tools select{max-width:138px}#history{font-size:12px}}
 
-/* QuantArena · independent comparison and review */
+/* QuantRivals · independent comparison and review */
 .top .brand h1{letter-spacing:-.035em;font:700 20px/1.1 "Segoe UI",Arial,sans-serif}
 #view-switch{margin:0 auto 0 16px}
 #view-switch button{font-size:14px;padding:4px 16px}
