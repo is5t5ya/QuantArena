@@ -15,6 +15,7 @@ from agent.shadow import Shadow
 from core.book import Book
 from core.files import dump, load
 from markets import cn, live
+from us_service import USDesk
 
 BJT = timezone(timedelta(hours=8))
 DEFAULTS = list(POOL)
@@ -92,6 +93,7 @@ class Service:
         self.arena = Arena(self.home)
         self.trial = ModelTrial(self.home)
         self.shadow = Shadow(self.home)
+        self.us = USDesk(self.home)
 
     def universe(self):
         with self.guard:
@@ -440,3 +442,4 @@ class Service:
 
     def start(self):
         Thread(target=self.background,name="cn-market",daemon=True).start()
+        Thread(target=self.us.run,name="us-market",daemon=True).start()

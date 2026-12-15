@@ -57,6 +57,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_body(200,service.state(day))
             if route=="/api/arena":
                 return self.send_body(200,service.comparison(day))
+            if route=="/api/us/research":
+                if day:
+                    raise ValueError("请查看美股决策记录，不支持按 A 股日期回放")
+                return self.send_body(200,service.us.view())
             if route=="/api/us/chart":
                 if day:
                     raise ValueError("美股暂不支持日终档案回放")
@@ -113,7 +117,7 @@ def run(port,home):
 
 
 if __name__=="__main__":
-    parser=argparse.ArgumentParser(description="Agent 量化研究平台 · A 股模拟")
+    parser=argparse.ArgumentParser(description="QuantRivals · 美股研究与 A 股模拟")
     parser.add_argument("--port",type=int,default=8787)
     parser.add_argument("--home",type=Path,default=ROOT.parent if ROOT.name=="repo" else ROOT/".local")
     args=parser.parse_args()

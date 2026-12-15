@@ -1,0 +1,184 @@
+"""美股日终研究与前瞻账户。独立的美元数据目录，浏览器查询不触发撮合。"""
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from datetime import timedelta
+import logging
+from pathlib import Path
+from threading import Event
+
+from agent import us_forward as forward, us_research as research
+from agent.research import fingerprint
+from core import us_book as cash
+from core.files import dump, load
+from markets import us, us_calendar as cal, us_evidence as sources
+from markets.us_symbols import ISSUERS, SYMBOLS
+
+
+class USDesk:
+    def __init__(self, home):
+        self.home = Path(home)
+        self.data = self.home/"data"/"us"
+        self.root = self.home/"runs"/"us"/research.VERSION
+        self.ledger = self.root/"ledger.json"
+        self.state = None
+        self.history = None
+        self.warning = ""
+        self.message = "正在核对美股日线和美元账户"
+        self.wake = Event()
+
+    def _save(self, state):
+        dump(self.ledger, state)
+        self.state = state
+
+    def _read(self):
+        settings = load(self.data/"settings.local", {})
+        if settings.get("proxy_port"):
+            sources.use_local_proxy(settings["proxy_port"])
+        state = load(self.ledger, None)
+        if state is None:
+            if (self.root/"decisions").exists():
+                raise ValueError("已记录美股计划但账本缺失，暂停初始化")
+            state = forward.empty()
+        if state["version"] != research.VERSION or state["books"].keys() != research.LIVE.keys():
+            raise ValueError("美股账本版本不匹配")
+        self.state = state
+
+    def _panel(self, day, wall):
+        path = self.data/"closes"/(day+".json")
+        data = load(path, None)
+        if data is None:
+            self.message = "正在核对 12 只美股和 2 只 ETF 的日线"
+            with ThreadPoolExecutor(4) as pool:
+                raw = dict(zip(SYMBOLS, pool.map(lambda code: us.history(code, wall), SYMBOLS)))
+            series = research.panel(raw, day)
+            data = dict(day=day, series=series, sha256=fingerprint(series), received=sources.utc().isoformat())
+            dump(path, data)
+        elif data["day"] != day or fingerprint(data["series"]) != data["sha256"]:
+            raise ValueError("美股归档摘要不匹配")
+        return data
+
+    def _mark(self, snapshot):
+        if self.state["marked"] == snapshot["day"]:
+            return
+        state = deepcopy(self.state)
+        forward.close(state, snapshot["series"])
+        self._save(state)
+
+    def _freeze(self, snapshot):
+        day = snapshot["day"]
+        plan = self.state["plan"]
+        if plan and plan["day"] == day:
+            return
+        self.message = "正在核对季度净利润、相关新闻和美债利率"
+        path = self.root/"decisions"/(day+".json")
+        state = deepcopy(self.state)
+        saved = load(path, None)
+        if saved:
+            if saved["day"] != day or saved["sha256"] != snapshot["sha256"]:
+                raise ValueError("已冻结的美股决策与日线不一致")
+            state.update(plan=saved, status="pending")
+        else:
+            evidence = sources.collect(day)
+            stamp = sources.utc()
+            if forward.local(stamp) >= cal.opening(cal.shift(day)):
+                return
+            decision = forward.freeze(state, snapshot["series"], evidence, stamp)
+            if forward.local(sources.utc()) >= cal.opening(decision["execute_on"]):
+                return
+            decision["sha256"] = snapshot["sha256"]
+            dump(path, decision)
+        self._save(state)
+
+    def _research(self, snapshot):
+        day = snapshot["day"]
+        path = self.root/"history"/(day+".json")
+        data = load(path, None)
+        if not data:
+            self.message = "正在滚动回放 240 个交易日"
+            data = research.replay(snapshot["series"])
+            data.update(sha256=snapshot["sha256"], version=research.VERSION)
+            dump(path, data)
+        if data["sha256"] != snapshot["sha256"] or data["end"] != day:
+            raise ValueError("历史实验与美股日线不一致")
+        self.history = data
+
+    def _market(self):
+        bars = us.batch()
+        state = deepcopy(self.state)
+        execution = forward.quotes(state, bars, sources.utc())
+        if execution:
+            state["last_execution"] = execution
+        self._save(state)
+        if execution:
+            dump(self.root/"executions"/(execution["day"]+".json"), execution)
+
+    def tick(self):
+        if self.state is None:
+            self._read()
+        wall = forward.local(sources.utc())
+        clock = cal.clock(wall)
+        day = clock["last"]
+        if day < self.state["marked"]:
+            raise ValueError("美股日期倒退，保留原有账户")
+        if self.state["status"] == "pending":
+            state = deepcopy(self.state)
+            if forward.expire(state, wall):
+                self._save(state)
+        market = clock["phase"] == "交易中"
+        can_freeze = wall < cal.opening(clock["next"])
+        needs_plan = can_freeze and (self.state["plan"] or {}).get("day") != day
+        # 先核算已预先冻结的开盘委托，避免历史回放阻塞开盘。
+        if market and self.state["marked"] == day:
+            self._market()
+        if needs_plan or not self.history or self.history["end"] != day or self.state["marked"] != day:
+            snapshot = self._panel(day, wall)
+            self._mark(snapshot)
+            if needs_plan:
+                self._freeze(snapshot)
+            self._research(snapshot)
+            if market and not self.state["stamp"].startswith(clock["day"]):
+                self._market()
+        self.warning = self.message = ""
+        if market:
+            return 30 if self.state["status"] == "pending" else 60
+        # 不因盘前长等待错过开盘，不在提前收市日等到正常收盘时间。
+        wall = forward.local(sources.utc())
+        edge = (cal.closing(clock["day"])+timedelta(minutes=20)
+                if clock["phase"] == "收盘核对" else cal.opening(clock["next"]))
+        return max(1, min(180, (edge-wall).total_seconds()))
+
+    def run(self):
+        while True:
+            try:
+                wait = self.tick()
+            except Exception as exc:
+                logging.exception("美股研究更新未完成")
+                self.warning = str(exc) if type(exc) is ValueError else "美股数据更新失败，保留最近记录"
+                self.message = ""
+                wait = 30 if self.state and self.state["status"] == "pending" else 90
+            self.wake.wait(wait)
+            self.wake.clear()
+
+    def study(self):
+        # 只读已有调研中登记的方法与文献，成绩单独取自美股回放。
+        try:
+            row = load(self.home/"runs"/"cn"/"frontier"/"latest.json", {})
+            if not row:
+                return None
+            return {key:row.get(key) for key in ("day","method","sources","hypothesis","limits")}
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def view(self):
+        wall = forward.local(sources.utc())
+        try:
+            clock = cal.clock(wall)
+        except ValueError:
+            clock = dict(day=wall.date().isoformat(), phase="待补日历", last="", next="", close=None)
+        state, history = self.state, self.history
+        return dict(clock=clock, now=wall.isoformat(" "), version=research.VERSION,
+                    names=SYMBOLS, sectors={k:v[1] for k,v in ISSUERS.items()},
+                    methods=research.LIVE, experiments=research.HISTORY, currency="USD",
+                    initial=cash.START/100, cost_bp=cash.COST_BP, message=self.message,
+                    warning=self.warning, study=self.study(), history=history,
+                    live=forward.display(state) if state and state["marked"] else None)
