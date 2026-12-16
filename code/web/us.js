@@ -46,7 +46,8 @@ const UsMarket = (() => {
       el('notice').textContent = errorText(e)+' · 美元账户暂未更新';
     } finally {
       if (id === epoch && active() && !document.hidden) {
-        reportTimer = setTimeout(()=>research(id),report?.history && !report.message ? 60000 : 4000);
+        const waiting = report?.awaiting?.length || (report?.history && !report.message);
+        reportTimer = setTimeout(()=>research(id),waiting ? 60000 : 4000);
       }
     }
   }
@@ -81,8 +82,10 @@ const UsMarket = (() => {
       set('us-name',d.name + ' · ' + ticker);
       set('us-price','$' + num(b.close),color(change));
       set('us-change',(hour ? '较上一根 ' : '较前收盘 ') + pct(change),color(change));
-      set('us-asof',(b.provisional ? '未收线 · 暂估 ' : '末根收盘 · ') + d.asof + ' 美东');
-      set('us-origin',[d.source, ...d.warnings].join(' · '));
+      set('us-asof',(b.provisional ? '未收线 · 暂估 ' : hour ? '小时线末价 · ' : '日线收盘 · ') + d.asof + ' 美东');
+      const notes = [d.source, ...d.warnings];
+      if (hour) notes.push('小时线末价可能与日线收盘价不同，账户日终按日线估值。');
+      set('us-origin',notes.join(' · '));
       displayed = key;
       latestChart = d;
       plot(d);
@@ -102,6 +105,11 @@ const UsMarket = (() => {
     if (button) { ticker = button.dataset.ticker; render(); loadChart(); }
   };
   el('book').onchange = e => { account=e.target.value; render(); };
+  el('missed').onclick = () => {
+    section='orders';
+    render();
+    el('expired')?.scrollIntoView({block:'center'});
+  };
   el('tabs').onclick = e => {
     if (e.target.dataset.section) { section=e.target.dataset.section; render(); }
   };
@@ -160,6 +168,13 @@ const USReport = (() => {
     }
     el('book').value=account;
     set('us-status',planText(l,account));
+    const latest = d.missed?.[0];
+    const expired = latest?.orders[account];
+    el('missed').hidden = !latest || expired?.length===0 || latest.day < l.last_checked;
+    if (!el('missed').hidden) {
+      const count = expired ? expired.length+' 笔' : '委托';
+      set('us-missed',latest.day+' 开盘未完成核验，'+count+'已过期 · 查看记录 →');
+    }
     set('us-time', l ? `估值 ${l.stamp.slice(0,16)} 美东 · ${l.origin}` : '等待首份有效估值');
     const figures = [
       ['总资产（美元）',usd(a?.total)],['当日盈亏',a?signed(a.daily):'—',a?.daily],
@@ -227,10 +242,17 @@ const USReport = (() => {
     const a=l.accounts[account], p=l.plan;
     const side=x=>x.side==='buy'?'买入':'卖出';
     const trades=l.fills[account].slice().reverse();
+    const missed=(d.missed||[]).filter(x=>x.orders[account]?.length!==0);
+    const expired=missed.length?'<h3 id="us-expired">开盘过期记录</h3>'+
+      muted('美东 09:30–10:00 内没有核验到完整有效的开盘行情。服务离线或数据延迟都可能导致过期，重新上线后不补成交。')+
+      table(['执行日','北京时间开盘','原定委托','结果'],missed.map(x=>[
+        esc(x.day),esc(x.open_bjt.slice(11)),x.orders[account]?.map(o=>esc(o.code)+' '+side(o)+' '+o.qty+' 股').join('，')||'原计划不可用',
+        '未成交'])):'';
     return `<h3>${esc(d.methods[account])} · ${esc(planText(l,account))}</h3>`+
       (p?table(['标的','方向','计划数量','信号收盘日','执行日','状态'],p.orders[account].map(x=>[
         jump(x.code),side(x),x.qty,p.day,p.execute_on,({pending:'等待开盘',executed:'已核算，见成交',expired:'过期未成交'})[l.status]]),'本次计划无需调整'):'')+
       muted('只在美东 09:30 至 10:00 核验当日有效开盘价，逾期不补单。可按已结算现金缩量，剩余数量取消。')+
+      expired+
       '<h3>当前持仓</h3>'+
       table(['标的','股数','含费成本价','估值价','市值','浮动盈亏'],a.positions.map(x=>[
         jump(x.code),x.qty,usd(x.avg),usd(x.price),usd(x.value),signed(x.pnl)]),'暂无持仓')+

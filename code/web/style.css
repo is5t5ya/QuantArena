@@ -310,6 +310,9 @@ dialog .err{color:var(--rise)}dialog button.primary{width:100%;min-height:40px}#
 #us .stockhdr,#us .stock{grid-template-columns:1.05fr 1fr .95fr}
 #us .us-size{font-weight:600;color:var(--blue)}
 #us-book{color:var(--blue);background:var(--tint);border-color:#d3e2fb;font-weight:600}
+#us-missed{margin:12px 0 -5px;color:#85540a;text-align:left;line-height:1.5}
+#us-missed:hover{text-decoration:underline}
+#us-expired{color:#85540a}
 #us-details{padding:1px 20px 16px;font-size:13px;line-height:1.65}
 #us-details h3{margin:16px 0 3px;font-size:15px}
 #us-details td:last-child,#us-details th:last-child{text-align:right}
