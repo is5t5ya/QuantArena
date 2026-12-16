@@ -63,7 +63,7 @@ const UsMarket = (() => {
     clearTimeout(timer);
     serial++;
     if (!active() || document.hidden) return;
-    if (!chart) chart = new MarketChart(el('chart'),point);
+    if (!chart) chart = new MarketChart(el('chart'),point,num);
     const key = ticker + mode, token = serial;
     choose('us-symbols','ticker',ticker);
     choose('us-modes','period',mode);

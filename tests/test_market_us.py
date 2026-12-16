@@ -107,6 +107,81 @@ class USChartTest(unittest.TestCase):
         self.assertFalse(first["stale"])
         self.assertTrue(first["warnings"])
 
+    def test_delayed_daily_uses_complete_hours_for_display_only(self, read):
+        read.side_effect = [json.dumps([sina("2026-12-15")]).encode(), json.dumps([
+            dict(sina("2026-12-16 10:30:00"), h="11.7", v="325"),
+            dict(sina("2026-12-16 11:30:00"), c="10.75", l="8.7", v="513")]).encode()]
+        with patch.object(us, "_eastern", return_value=datetime(2026,12,16,10,37)):
+            panel = us.chart("DIS")
+            self.assertEqual(us.chart("DIS"), panel)
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual([b["date"] for b in panel["daily"]], ["2026-12-15","2026-12-16"])
+        latest = panel["daily"][-1]
+        self.assertTrue(latest["provisional"])
+        self.assertEqual([latest[k] for k in ("open","high","low","close","volume")],
+                         [10.12,11.7,8.7,10.75,838])
+        self.assertEqual(panel["quote"]["prev"],10.44)
+        self.assertEqual(panel["quote"]["price"],10.75)
+        self.assertEqual(panel["asof"],"2026-12-16")
+        self.assertIn("小时线",panel["source"])
+        self.assertEqual(us._CACHE["DIS","day"][1]["asof"],"2026-12-15")
+        with patch.object(us, "_eastern", return_value=datetime(2026,12,16,16,1)):
+            self.assertEqual(us.chart("DIS")["asof"],"2026-12-15")
+
+    def test_incomplete_hours_leave_previous_close_and_explain(self, read):
+        for hours in ([], ["10:30"], ["10:30","12:30"], ["12:30"]):
+            us._CACHE.clear()
+            read.side_effect = [json.dumps([sina("2026-12-15")]).encode(),
+                                json.dumps([sina("2026-12-16 "+s+":00") for s in hours]).encode()]
+            with self.subTest(hours=hours), patch.object(us, "_eastern", return_value=datetime(2026,12,16,12,0)):
+                view = us.chart("KO")
+                self.assertEqual(view["asof"],"2026-12-15")
+                self.assertTrue(any("前一交易日" in s for s in view["warnings"]))
+
+    def test_stale_native_daily_is_replaced_once_without_changing_cache(self, read):
+        native = json.dumps([sina("2026-12-15"),sina("2026-12-16")]).encode()
+        hours = json.dumps([dict(sina("2026-12-16 10:30:00"), c="10.9", v="600")]).encode()
+        read.side_effect = [native, OSError(), hours]
+        with patch.object(us,"_eastern",return_value=datetime(2026,12,16,9,45)):
+            with patch.object(us,"monotonic",return_value=0):
+                first=us.chart("DIS")
+            with patch.object(us,"monotonic",return_value=61):
+                view=us.chart("DIS")
+        self.assertEqual([b["date"] for b in view["daily"]],["2026-12-15","2026-12-16"])
+        self.assertEqual(view["quote"]["price"],10.9)
+        self.assertEqual(view["daily"][-1]["volume"],600)
+        self.assertEqual(us._CACHE["DIS","day"][1]["daily"],first["daily"])
+
+    def test_cached_hourly_cannot_be_used_after_update_failure(self, read):
+        previous = json.dumps([sina("2026-12-15")]).encode()
+        live = json.dumps([sina("2026-12-16 10:30:00")]).encode()
+        read.side_effect=[previous, live, previous, OSError()]
+        with patch.object(us,"_eastern",return_value=datetime(2026,12,16,9,45)):
+            with patch.object(us,"monotonic",return_value=0):
+                self.assertEqual(us.chart("DIS")["asof"],"2026-12-16")
+            with patch.object(us,"monotonic",return_value=61):
+                view=us.chart("DIS")
+        self.assertEqual(view["asof"],"2026-12-15")
+        self.assertNotIn("provisional",view["daily"][-1])
+        self.assertTrue(any("前一交易日" in s for s in view["warnings"]))
+
+    def test_native_daily_is_preferred_to_hourly(self, read):
+        read.return_value = json.dumps([sina("2026-12-15"),sina("2026-12-16")]).encode()
+        with patch.object(us, "_eastern", return_value=datetime(2026,12,16,9,35)):
+            view=us.chart("KO")
+        self.assertEqual(read.call_count,1)
+        self.assertTrue(view["daily"][-1]["provisional"])
+        self.assertEqual(view["source"],us._SINA)
+
+    def test_early_close_final_half_hour_counts_once(self, read):
+        today="2026-11-27"
+        read.side_effect=[json.dumps([sina("2026-11-25")]).encode(),json.dumps(
+            [sina(today+" "+t+":00") for t in ("10:30","11:30","12:30","13:30")]).encode()]
+        with patch.object(us, "_eastern", return_value=datetime(2026,11,27,12,53)):
+            view=us.chart("KO")
+        self.assertEqual(view["asof"],today)
+        self.assertEqual(view["daily"][-1]["volume"],980)
+
     def test_reject_wrong_symbol_use_only_backup_rows(self, read):
         read.side_effect = [east("2024-12-12 05:00,19,19,19,19,1", code="MSFT"),
                             json.dumps([sina("2024-12-11 16:00:00")]).encode()]

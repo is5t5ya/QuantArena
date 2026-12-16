@@ -143,14 +143,17 @@ def parse_quotes(raw, now):
         at = datetime.fromisoformat(f[30])
         if (not cal.opening(day) <= at <= min(now, cal.closing(day))
                 or now-at > timedelta(minutes=30)):
-            raise ValueError("等待当日有效的美股常规时段报价")
+            raise ValueError(f"{code} 尚无当日有效的常规时段报价")
         close, op, volume, high, low = map(float, (f[3],f[5],f[6],f[33],f[34]))
+        if not 0 < op < math.inf:
+            raise ValueError(f"{code} 开盘价尚不可用，等待完整快照")
         if not (0 < volume < math.inf and 0 < low <= min(op, close) <= max(op, close) <= high < math.inf):
-            raise ValueError("美股开盘价格或成交量无效")
+            raise ValueError(f"{code} 价格区间或成交量无效，等待完整快照")
         quotes[code] = dict(date=day, asof=f[30], open=op, close=close, high=high, low=low,
                             volume=int(volume), source="腾讯自选股")
     if quotes.keys() != SYMBOLS.keys():
-        raise ValueError("美股报价不完整，保留最近估值")
+        missing = "、".join(k for k in SYMBOLS if k not in quotes)
+        raise ValueError(f"缺少 {missing} 报价，保留最近估值")
     return quotes
 
 
@@ -177,7 +180,7 @@ def _snapshot(code, period, source, lines):
                 daily=[] if hourly else bars, hourly=bars if hourly else [], warnings=warnings)
 
 
-def chart(code, period="day"):
+def _cached(code, period):
     """每个代码和周期一分钟内只请求一次。失败时保留原始采集时间，明确提示旧缓存。"""
     if not isinstance(code, str) or code not in SYMBOLS:
         raise ValueError("请选择列表中的美股代码")
@@ -205,3 +208,51 @@ def chart(code, period="day"):
         if stale:
             warnings.insert(0, "获取失败，显示上次成功获取的美股行情。")
         return dict(snapshot, warnings=warnings, stale=stale)
+
+
+def _partial_day(code, day, wall):
+    """所有时段都来自同一份小时线。最后一段必须是当前未收线的时段。"""
+    try:
+        data = _cached(code, "hour")
+    except MarketDataError:
+        return None
+    if data["stale"]:
+        return None
+    rows = [b for b in data["hourly"] if b["date"] == day]
+    start, end = cal.opening(day), cal.closing(day)
+    count = (wall-start) // timedelta(hours=1) + 1
+    slots = [min(start+timedelta(hours=i), end).strftime("%H:%M") for i in range(1, count+1)]
+    if ([b["time"] for b in rows] != slots or not rows[-1].get("provisional")
+            or any(b["volume"] <= 0 for b in rows)):
+        return None
+    source = data["source"] + " · 小时线汇总"
+    return dict(date=day, open=rows[0]["open"], high=max(b["high"] for b in rows),
+                low=min(b["low"] for b in rows), close=rows[-1]["close"],
+                volume=sum(b["volume"] for b in rows), provisional=True, source=source), data["fetched_at"]
+
+
+def chart(code, period="day"):
+    """仅给图表补上尚未发布的当日日线，不写入源缓存、研究输入或账户。"""
+    data = _cached(code, period)
+    if period != "day":
+        return data
+    wall = _eastern(datetime.now(timezone.utc)).replace(tzinfo=None)
+    day = wall.date().isoformat()
+    if (wall.year not in cal.CLOSED or not cal.trading(day)
+            or not cal.opening(day) <= wall < cal.closing(day)
+            or (data["asof"] == day and not data["stale"])):
+        return data
+    previous = [b for b in data["daily"] if b["date"] < day]
+    if (not previous or int(previous[-1]["date"][:4]) not in cal.CLOSED
+            or previous[-1]["date"] != cal.shift(day, -1)):
+        return dict(data, warnings=[*data["warnings"], "日线与前一交易日未对齐，暂停盘中汇总。"])
+    partial = _partial_day(code, day, wall)
+    if partial is None:
+        note = "当日日线未到，小时线尚未齐全，保留前一交易日收盘价。"
+        return data if data["asof"] == day else dict(data, warnings=[*data["warnings"], note])
+    bar, fetched = partial
+    quote = dict(**bar, code=code, name=SYMBOLS[code], price=bar["close"],
+                 prev=previous[-1]["close"], asof=day)
+    return dict(data, daily=previous[-239:]+[bar], quote=quote, asof=day, fetched_at=fetched,
+                source=bar["source"], stale=False,
+                warnings=["日 K 由当日各小时汇总，行情可能延迟。暂估仅供看盘，不参与决策或成交。"])
