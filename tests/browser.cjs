@@ -215,6 +215,32 @@ const url=isolated?'http://127.0.0.1:18787/':'http://127.0.0.1:8787/';
     await screen('us-mobile');
     assert.equal(await page.locator('#history').isVisible(),false);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+    // 在只读浏览器副本中模拟部分成交，图表和开盘核算使用不同的价格。
+    await page.route('**/api/us/research',async route=>{
+      const response=await route.fetch();
+      const data=await response.json();
+      data.live.fills.rivals=[
+        {code:'NVDA',day:data.clock.last,side:'buy',price:60.12,qty:9,filled:7,fee:.21,
+         source:'合成开盘源',reason:'余量取消'},
+        {code:'AAPL',day:data.clock.last,side:'buy',price:42,qty:4,filled:0,fee:0,
+         source:'合成开盘源',reason:'现金不足'}
+      ];
+      await route.fulfill({response,json:data});
+    });
+    await click('[data-period="day"]');
+    await click('#refresh');
+    await page.locator('#us-hover').filter({hasText:'模拟买入'}).waitFor();
+    assert.match(await txt('us-hover'),/7 股 × \$60\.12 · 合成开盘源/);
+    assert.match(await txt('us-hover'),/图表开盘/);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
+    await click('#us-tabs button[data-section="orders"]');
+    assert.match(await txt('us-details'),/合成开盘源 · 余量取消/);
+    await page.locator('#us-book').selectOption('SPY');
+    assert.doesNotMatch(await txt('us-hover'),/模拟买入/);
+    await page.locator('#us-book').selectOption('rivals');
+    await click('[data-ticker="AAPL"]');
+    await page.locator('#us-name').filter({hasText:'AAPL'}).waitFor();
+    assert.doesNotMatch(await txt('us-hover'),/模拟买入/);
     await page.goBack();
     await page.locator('#arena-content').waitFor();
     await click('[data-view="workbench"]');

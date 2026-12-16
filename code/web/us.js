@@ -9,8 +9,10 @@ const UsMarket = (() => {
     const b = bar || chart.bars.at(-1);
     if (!b || !displayed) return;
     el('hover').innerHTML = parts([
-      ['', b.date + (b.time ? ' ' + b.time : '')], ['开',num(b.open)], ['高',num(b.high)],
-      ['低',num(b.low)], [b.provisional ? '暂估' : '收',num(b.close)], ['量',amount(b.volume,'股')]
+      ['', b.date + (b.time ? ' ' + b.time : '')], [b.fills.length ? '图表开盘' : '开',num(b.open)], ['高',num(b.high)],
+      ['低',num(b.low)], [b.provisional ? '暂估' : '收',num(b.close)], ['量',amount(b.volume,'股')],
+      ...b.fills.map(f=>[f.side === 'buy' ? '模拟买入' : '模拟卖出',
+        num(f.qty,0)+' 股 × $'+num(f.price)+' · '+f.source])
     ]);
   }
 
@@ -82,7 +84,9 @@ const UsMarket = (() => {
       set('us-name',d.name + ' · ' + ticker);
       set('us-price','$' + num(b.close),color(change));
       set('us-change',(hour ? '较上一根 ' : '较前收盘 ') + pct(change),color(change));
-      set('us-asof',(b.provisional ? '未收线 · 暂估 ' : hour ? '小时线末价 · ' : '日线收盘 · ') + d.asof + ' 美东');
+      const label = b.provisional ? (hour ? '暂估 · 本根收线时间 ' : '未收线 · 暂估 ') :
+        (hour ? '小时线末价 · ' : '日线收盘 · ');
+      set('us-asof',label + d.asof + ' 美东');
       const notes = [d.source, ...d.warnings];
       if (hour) notes.push('小时线末价可能与日线收盘价不同，账户日终按日线估值。');
       set('us-origin',notes.join(' · '));
@@ -259,7 +263,8 @@ const USReport = (() => {
       (a.due?muted(`最早结算日 ${a.due} · 未结算的卖出款暂不可用`):'')+
       `<h3>开盘核算 · 累计费用 ${usd(a.costs)}</h3>`+
       table(['日期','标的','方向','成交 / 计划','开盘价','成本','资金到账','依据'],trades.map(x=>[
-        x.day,jump(x.code),side(x),`${x.filled} / ${x.qty}`,usd(x.price),usd(x.fee),x.due||'—',esc(x.reason||x.source)]),'暂无成交')+
+        x.day,jump(x.code),side(x),`${x.filled} / ${x.qty}`,usd(x.price),usd(x.fee),x.due||'—',
+        esc([x.source,x.reason].filter(Boolean).join(' · '))]),'暂无成交')+
       muted('显示最近 100 条核算明细。单边示例成本 0.05%，不计分红、税费及利息。');
   }
 
