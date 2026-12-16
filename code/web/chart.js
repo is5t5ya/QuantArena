@@ -91,8 +91,9 @@
   }
 
   class MarketChart {
-    constructor(container, onHover = () => {}) {
+    constructor(container, onHover = () => {}, formatPrice = fmt) {
       this.onHover = onHover;
+      this.formatPrice = formatPrice;
       this.canvas = document.createElement('canvas');
       this.canvas.tabIndex = 0;
       this.canvas.setAttribute('role', 'img');
@@ -270,6 +271,7 @@
 
     draw() {
       const cv = this.canvas, ctx = this.ctx;
+      const fmt = this.formatPrice;
       const w = cv.clientWidth, h = cv.clientHeight;
       if (!w || !h) return;
       const px = window.devicePixelRatio || 1;

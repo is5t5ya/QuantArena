@@ -49,6 +49,10 @@ class Calendar(unittest.TestCase):
         quotes=us.parse_quotes(raw(),now)
         self.assertEqual(quotes.keys(), SYMBOLS.keys())
         self.assertEqual(quotes["SPY"]["open"],83)
+        # 其余标的可用但单只开盘价未到，整批继续等待并告知是哪一只。
+        missing_open=raw().replace(b"KO.OQ~82~82~83~", b"KO.OQ~82~82~0.00~")
+        with self.assertRaisesRegex(ValueError,"KO.*开盘价"):
+            us.parse_quotes(missing_open,now)
         for invalid in (raw("2026-12-14 09:43:21"),raw("2026-12-15 09:29:59"),
                         raw("2026-12-15 09:49:00"),raw(currency="CNY"),
                         raw().replace(b"AAPL.OQ",b"QQQ.AM"), raw()[:-20], raw()+raw(),
