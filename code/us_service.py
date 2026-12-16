@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import timedelta
+from http.client import HTTPException
 import logging
 from pathlib import Path
 from threading import Event
@@ -25,6 +26,9 @@ class USDesk:
         self.warning = ""
         self.message = "正在核对美股日线和美元账户"
         self.wake = Event()
+        self.collecting = None
+        self.arrived = {}
+        self.awaiting = []
 
     def _save(self, state):
         dump(self.ledger, state)
@@ -47,14 +51,41 @@ class USDesk:
         path = self.data/"closes"/(day+".json")
         data = load(path, None)
         if data is None:
-            self.message = "正在核对 12 只美股和 2 只 ETF 的日线"
+            if self.collecting != day:
+                self.collecting, self.arrived, self.awaiting = day, {}, []
+            dates = research.session_dates(day)
+            missing = [k for k in SYMBOLS if k not in self.arrived]
+            self.message = f"正在核对 {day} 的 {len(missing)} 组美股日线"
+            faults = []
             with ThreadPoolExecutor(4) as pool:
-                raw = dict(zip(SYMBOLS, pool.map(lambda code: us.history(code, wall), SYMBOLS)))
-            series = research.panel(raw, day)
-            data = dict(day=day, series=series, sha256=fingerprint(series), received=sources.utc().isoformat())
+                requests = {k:pool.submit(us.history, k, wall) for k in missing}
+                for k, request in requests.items():
+                    try:
+                        raw = request.result()
+                        rows = research.closed_rows(k, raw, dates)
+                    except (OSError, HTTPException, KeyError, ValueError, TypeError, AttributeError, OverflowError) as exc:
+                        if type(exc) is ValueError and str(exc).startswith(k+" "):
+                            faults.append(str(exc))
+                        else:
+                            faults.append(k+" 行情暂不可用")
+                    else:
+                        self.arrived[k] = (rows, sources.utc().isoformat())
+            if faults:
+                pending = [k for k in missing if k not in self.arrived]
+                if pending != self.awaiting:
+                    logging.info("等待 %s 美股日线 %s", day, ", ".join(faults))
+                self.awaiting = pending
+                self.warning = ""
+                self.message = (f"{day} 美股日线已到齐 {len(self.arrived)}/{len(SYMBOLS)} 组，等待 "
+                                + "、".join(pending) + "。"+faults[0]+"，暂不冻结新计划。")
+                return None
+            series = {k:self.arrived[k][0] for k in SYMBOLS}
+            data = dict(day=day, series=series, sha256=fingerprint(series), received=sources.utc().isoformat(),
+                        collected_at={k:self.arrived[k][1] for k in SYMBOLS})
             dump(path, data)
         elif data["day"] != day or fingerprint(data["series"]) != data["sha256"]:
             raise ValueError("美股归档摘要不匹配")
+        self.collecting, self.arrived, self.awaiting = None, {}, []
         return data
 
     def _mark(self, snapshot):
@@ -132,6 +163,9 @@ class USDesk:
             self._market()
         if needs_plan or not self.history or self.history["end"] != day or self.state["marked"] != day:
             snapshot = self._panel(day, wall)
+            if snapshot is None:
+                remaining = (cal.opening(clock["next"])-forward.local(sources.utc())).total_seconds()
+                return 60 if 0 < remaining <= 1800 else 300
             self._mark(snapshot)
             if needs_plan:
                 self._freeze(snapshot)
@@ -169,6 +203,21 @@ class USDesk:
         except (OSError, ValueError, AttributeError):
             return None
 
+    def missed(self, state):
+        """只读已冻结的历史计划。即使当日没启动过服务，也不推定开盘成交。"""
+        out = []
+        for day in reversed(state["skipped"][-5:]):
+            item = dict(day=day, orders={}, frozen_at=None, open_bjt=forward.beijing_open(day))
+            try:
+                previous = cal.shift(day, -1)
+                saved = load(self.root/"decisions"/(previous+".json"), {})
+                if saved.get("execute_on") == day and saved.get("day") == previous:
+                    item.update(orders=saved["orders"], frozen_at=saved["frozen_at"])
+            except (OSError, KeyError, AttributeError, ValueError):
+                logging.warning("无法核对 %s 的美股过期计划", day)
+            out.append(item)
+        return out
+
     def view(self):
         wall = forward.local(sources.utc())
         try:
@@ -180,5 +229,6 @@ class USDesk:
                     names=SYMBOLS, sectors={k:v[1] for k,v in ISSUERS.items()},
                     methods=research.LIVE, experiments=research.HISTORY, currency="USD",
                     initial=cash.START/100, cost_bp=cash.COST_BP, message=self.message,
-                    warning=self.warning, study=self.study(), history=history,
+                    warning=self.warning, study=self.study(), history=history, awaiting=self.awaiting,
+                    missed=self.missed(state) if state else [],
                     live=forward.display(state) if state and state["marked"] else None)
