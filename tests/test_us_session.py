@@ -96,6 +96,74 @@ class USSession(unittest.TestCase):
         self.assertEqual(self.desk.state["curve"],[])
         self.assertFalse((self.desk.root/"executions"/(NEXT+".json")).exists())
 
+    def test_reopen_without_quote_keeps_verified_replay_and_only_executes_once(self):
+        self.src.side_effect = lambda k,t:self.series[k]
+        self.desk.tick()
+        pending = self.desk.ledger.read_bytes()
+        self.time.return_value = OPEN
+        reopened = USDesk(self.home)
+        with patch("us_service.us.batch",side_effect=ValueError("KO 开盘价尚不可用")):
+            with self.assertRaisesRegex(ValueError,"KO"):
+                reopened.tick()
+        self.assertEqual(reopened.view()["history"],self.desk.history)
+        self.assertEqual(reopened.ledger.read_bytes(),pending)
+        self.assertEqual(reopened.state["status"],"pending")
+        with patch("us_service.us.batch",return_value=quotes(self.series)):
+            reopened.tick()
+        confirmed = reopened.ledger.read_bytes()
+        restarted = USDesk(self.home)
+        with patch("us_service.us.batch",side_effect=TimeoutError):
+            self.assertRaises(TimeoutError,restarted.tick)
+        self.assertEqual(restarted.view()["history"],self.desk.history)
+        self.assertEqual(restarted.state["status"],"executed")
+        with patch("us_service.us.batch",return_value=quotes(self.series)):
+            restarted.tick()
+        self.assertEqual(restarted.ledger.read_bytes(),confirmed)
+        self.assertEqual(restarted.view()["live"]["accounts"]["SPY"]["trades"],1)
+        self.replay.assert_called_once()
+        self.collect.assert_called_once()
+        self.assertEqual(self.src.call_count,len(SYMBOLS))
+
+    def test_quote_failure_never_rebuilds_missing_history_or_uses_wrong_archive(self):
+        self.src.side_effect = lambda k,t:self.series[k]
+        self.desk.tick()
+        self.time.return_value = OPEN
+        path = self.desk.root/"history"/(DAY+".json")
+        close = self.desk.data/"closes"/(DAY+".json")
+        ledger = self.desk.ledger.read_bytes()
+        with patch("us_service.us.batch",side_effect=TimeoutError):
+            for field in ("version","end","sha256"):
+                with self.subTest(field=field):
+                    dump(path,{**self.desk.history,field:"invalid"})
+                    desk = USDesk(self.home)
+                    with self.assertRaisesRegex(ValueError,"历史实验"):
+                        desk.tick()
+                    self.assertIsNone(desk.history)
+            path.unlink()
+            desk = USDesk(self.home)
+            self.assertRaises(TimeoutError,desk.tick)
+            self.assertIsNone(desk.history)
+            self.assertFalse(path.exists())
+            dump(path,self.desk.history)
+            data = load(close,None)
+            data["series"]["SPY"][-1]["close"] += 1
+            dump(close,data)
+            with self.assertRaisesRegex(ValueError,"归档摘要"):
+                desk.tick()
+            self.assertIsNone(desk.history)
+        self.assertEqual(desk.ledger.read_bytes(),ledger)
+        self.replay.assert_called_once()
+        self.collect.assert_called_once()
+        self.assertEqual(self.src.call_count,len(SYMBOLS))
+
+    def test_same_error_logs_once_until_recovery(self):
+        with patch.object(self.desk,"tick",side_effect=[ValueError("开盘未齐"),ValueError("开盘未齐"),
+                ValueError("另一标的缺价"),KeyboardInterrupt()]), patch.object(self.desk.wake,"wait"), \
+                patch("us_service.logging.exception") as log:
+            self.assertRaises(KeyboardInterrupt,self.desk.run)
+        self.assertEqual(log.call_count,2)
+        self.assertEqual(self.desk.warning,"另一标的缺价")
+
     def test_previous_record_without_decision_cannot_infer_orders(self):
         state=live.empty()
         state["skipped"]=[NEXT]

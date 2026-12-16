@@ -47,9 +47,14 @@ class USDesk:
             raise ValueError("美股账本版本不匹配")
         self.state = state
 
+    def _saved_panel(self, day):
+        data = load(self.data/"closes"/(day+".json"), None)
+        if data is not None and (data["day"] != day or fingerprint(data["series"]) != data["sha256"]):
+            raise ValueError("美股归档摘要不匹配")
+        return data
+
     def _panel(self, day, wall):
-        path = self.data/"closes"/(day+".json")
-        data = load(path, None)
+        data = self._saved_panel(day)
         if data is None:
             if self.collecting != day:
                 self.collecting, self.arrived, self.awaiting = day, {}, []
@@ -82,9 +87,7 @@ class USDesk:
             series = {k:self.arrived[k][0] for k in SYMBOLS}
             data = dict(day=day, series=series, sha256=fingerprint(series), received=sources.utc().isoformat(),
                         collected_at={k:self.arrived[k][1] for k in SYMBOLS})
-            dump(path, data)
-        elif data["day"] != day or fingerprint(data["series"]) != data["sha256"]:
-            raise ValueError("美股归档摘要不匹配")
+            dump(self.data/"closes"/(day+".json"), data)
         self.collecting, self.arrived, self.awaiting = None, {}, []
         return data
 
@@ -120,21 +123,35 @@ class USDesk:
             dump(path, decision)
         self._save(state)
 
-    def _research(self, snapshot):
+    def _saved_replay(self, snapshot):
         day = snapshot["day"]
-        path = self.root/"history"/(day+".json")
-        data = load(path, None)
-        if not data:
+        data = load(self.root/"history"/(day+".json"), None)
+        if data is not None and (data.get("version") != research.VERSION or data.get("end") != day
+                                 or data.get("sha256") != snapshot["sha256"]):
+            raise ValueError("历史实验与美股日线不一致")
+        return data
+
+    def _research(self, snapshot):
+        data = self._saved_replay(snapshot)
+        if data is None:
             self.message = "正在滚动回放 240 个交易日"
             data = research.replay(snapshot["series"])
+            if data["end"] != snapshot["day"]:
+                raise ValueError("历史实验与美股日线不一致")
             data.update(sha256=snapshot["sha256"], version=research.VERSION)
-            dump(path, data)
-        if data["sha256"] != snapshot["sha256"] or data["end"] != day:
-            raise ValueError("历史实验与美股日线不一致")
+            dump(self.root/"history"/(snapshot["day"]+".json"), data)
         self.history = data
 
     def _market(self):
-        bars = us.batch()
+        try:
+            bars = us.batch()
+        except (OSError, HTTPException, ValueError):
+            # 盘中重启后，报价未就绪也能查看上次回放。此处只读，不重跑、不撮合。
+            if self.history is None and self.state["marked"]:
+                snapshot = self._saved_panel(self.state["marked"])
+                if snapshot is not None:
+                    self.history = self._saved_replay(snapshot)
+            raise
         state = deepcopy(self.state)
         execution = forward.quotes(state, bars, sources.utc())
         if execution:
@@ -186,7 +203,8 @@ class USDesk:
             try:
                 wait = self.tick()
             except Exception as exc:
-                logging.exception("美股研究更新未完成")
+                if type(exc) is not ValueError or str(exc) != self.warning:
+                    logging.exception("美股研究更新未完成")
                 self.warning = str(exc) if type(exc) is ValueError else "美股数据更新失败，保留最近记录"
                 self.message = ""
                 wait = 30 if self.state and self.state["status"] == "pending" else 90
