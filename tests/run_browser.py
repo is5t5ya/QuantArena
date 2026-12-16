@@ -13,6 +13,7 @@ sys.path.insert(0,str(HERE.parent))
 from main import Handler, Service, ThreadingHTTPServer
 from test_cycle import FakeFeed, FRIDAY, MONDAY, SYMBOL
 import us_fixture
+from core.files import dump
 
 
 class BrowserFeed(FakeFeed):
@@ -77,6 +78,10 @@ def run():
     with TemporaryDirectory(dir=HERE) as d, patch("service.now_cn",return_value=FRIDAY) as clock:
         app=BrowserService(d,feed)
         us_rows=us_fixture.stage(app.us)
+        app.us.state["skipped"]=["2026-12-14"]
+        dump(app.us.root/"decisions"/"2026-12-11.json",
+             dict(day="2026-12-11",execute_on="2026-12-14",frozen_at="2026-12-11T22:00:00+00:00",
+                  orders={"rivals":[dict(code="AAPL",side="buy",qty=7)],"SPY":[]}))
         app.refresh()
         app.after_close()
         app.arena.advance(FRIDAY.date().isoformat(),feed.data,FRIDAY)

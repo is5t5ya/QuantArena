@@ -98,4 +98,5 @@ def close(state, series):
 
 def display(state):
     return dict(accounts={k:cash.snapshot(v,state["prices"],state["stamp"][:10]) for k,v in state["books"].items()},
+                last_checked=state["books"]["rivals"]["executed"],
                 **{k:state[k] for k in ("prices","stamp","marked","origin","started","status","plan","fills","curve","skipped")})

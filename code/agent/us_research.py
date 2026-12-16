@@ -17,26 +17,31 @@ LENGTH = 480
 DAYS = 240
 
 
-def panel(series, day):
-    """仅使用截至 day 已收线且交易日连续的日线，暂停处理异常跳空和疑似拆股。"""
+def session_dates(day):
     if not cal.trading(day):
         raise ValueError("非美股交易日")
     dates = [day]
     for _ in range(LENGTH - 1):
         dates.append(cal.shift(dates[-1], -1))
-    dates.reverse()
-    closed = {}
-    for k in SYMBOLS:
-        rows = [x for x in series.get(k, ()) if x["date"] <= day and not x.get("provisional")][-LENGTH:]
-        if [x["date"] for x in rows] != dates:
-            raise ValueError(k + " 日线缺失、未收线或交易日不一致")
-        if any(not (x["volume"] > 0 and 0 < x["low"] <= min(x["open"], x["close"])
-                    <= max(x["open"], x["close"]) <= x["high"] < math.inf) for x in rows):
-            raise ValueError(k + " 存在无效价格或成交量")
-        if any(abs(b["open"] / a["close"] - 1) > .45 for a, b in zip(rows, rows[1:])):
-            raise ValueError(k + " 异常跳空，需核对公司行动")
-        closed[k] = rows
-    return closed
+    return dates[::-1]
+
+
+def closed_rows(k, raw, dates):
+    """只接受已收线且交易日连续的单一标的，不跨日复用未完成的资料。"""
+    rows = [x for x in raw if x["date"] <= dates[-1] and not x.get("provisional")][-LENGTH:]
+    if [x["date"] for x in rows] != dates:
+        raise ValueError(k + " 日线缺失、未收线或交易日不一致")
+    if any(not (x["volume"] > 0 and 0 < x["low"] <= min(x["open"], x["close"])
+                <= max(x["open"], x["close"]) <= x["high"] < math.inf) for x in rows):
+        raise ValueError(k + " 存在无效价格或成交量")
+    if any(abs(b["open"] / a["close"] - 1) > .45 for a, b in zip(rows, rows[1:])):
+        raise ValueError(k + " 异常跳空，需核对公司行动")
+    return rows
+
+
+def panel(series, day):
+    dates = session_dates(day)
+    return {k:closed_rows(k, series.get(k, ()), dates) for k in SYMBOLS}
 
 
 def signals(series, t, cache):
