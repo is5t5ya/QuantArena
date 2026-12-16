@@ -49,6 +49,26 @@ class StreetTimeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             us._bars([sina("2026-11-27 14:30:00")], True, now, us._SINA)
 
+    def test_market_holidays_follow_new_york_date(self):
+        now = datetime(2028, 12, 29, 16)
+        for day in ("2025-01-09", "2026-07-03", "2027-07-05", "2028-07-04"):
+            with self.subTest(day=day), self.assertRaises(ValueError):
+                us._bars([sina(day)], False, now, us._SINA)
+            with self.subTest(day=day), self.assertRaises(ValueError):
+                us._bars([sina(day + " 10:30:00")], True, now, us._SINA)
+        # 北京时间 7 月 3 日清晨仍是纽约 7 月 2 日，次日同一时刻才落在休市日。
+        line = " 04:00,10,10,10,10,100"
+        accepted, = us._bars(["2026-07-03" + line], True, now, us._EAST)
+        self.assertEqual(accepted["date"], "2026-07-02")
+        with self.assertRaises(ValueError):
+            us._bars(["2026-07-04" + line], True, now, us._EAST)
+
+    def test_open_days_around_observed_holidays(self):
+        now = datetime(2028, 12, 29, 16)
+        days = ["2026-07-06", "2026-10-12", "2028-07-03"]
+        bars = us._bars([sina(d) for d in days], False, now, us._SINA)
+        self.assertEqual([bar["date"] for bar in bars], days)
+
     def test_reject_impossible_prices_future_sessions_and_bad_labels(self):
         at = datetime(2026, 12, 11, 10, 35)
         line = "2026-12-11,10,10,10,10,10"
@@ -98,6 +118,21 @@ class USChartTest(unittest.TestCase):
         self.assertEqual(len(result["hourly"]), 1)
         self.assertEqual(result["quote"]["price"], 10.44)
         self.assertTrue(any("备源" in w for w in result["warnings"]))
+
+    def test_holiday_batch_falls_back_without_merging_or_polluting_cache(self, read):
+        bad = east("2025-01-08,8,9,9,8,22", "2025-01-09,9,10,10,9,25")
+        read.side_effect = [bad, json.dumps([sina("2025-01-08")]).encode(), bad,
+                            json.dumps([sina("2025-01-09")]).encode()]
+        with patch.object(us, "monotonic", return_value=0):
+            safe = us.chart("AAPL")
+        self.assertEqual(safe["source"], us._SINA)
+        self.assertEqual(safe["asof"], "2025-01-08")
+        self.assertEqual(safe["quote"]["close"], 10.44)
+        with patch.object(us, "monotonic", return_value=61):
+            cached = us.chart("AAPL")
+        self.assertTrue(cached["stale"])
+        self.assertEqual(cached["daily"], safe["daily"])
+        self.assertEqual(cached["fetched_at"], safe["fetched_at"])
 
     def test_older_or_missing_response_never_replaces_last_data(self, read):
         read.side_effect = [east("2024-12-11,10,10,10,10,20"),

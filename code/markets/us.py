@@ -79,7 +79,10 @@ def _bars(lines, hourly, now, source, limit=240):
         end = datetime.fromisoformat(day + " " + hm)
         duration = 30 if hm in ("13:00", "16:00") else 60
         start = end - timedelta(minutes=duration) if hourly else end.replace(hour=9, minute=30)
-        if end.weekday() >= 5 or start > now or (day in _EARLY and hm > "13:00"):
+        # 图表允许读取日历覆盖范围以前的历史行。已覆盖的休市日按纽约日期判定。
+        if end.weekday() >= 5 or day in cal.CLOSED.get(end.year, ()):
+            raise ValueError("美股休市日出现常规时段行情")
+        if start > now or (day in _EARLY and hm > "13:00"):
             raise ValueError("美股交易时段不符")
         if previous_end and end <= previous_end:
             raise ValueError("美股 K 线重复或乱序")
