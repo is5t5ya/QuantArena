@@ -86,6 +86,13 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["metrics"]["QQQ"]["trades"],1)
         for k,m in result["metrics"].items():
             self.assertEqual(len(m["windows"]),4)
+            parts=m["attribution"]
+            self.assertEqual(len(parts),4)
+            self.assertAlmostEqual(sum(p["costs"] for p in parts),m["costs"])
+            for i,p in enumerate(parts):
+                self.assertEqual(p["start"],result["curve"][60*i]["day"])
+                self.assertEqual(p["end"],result["curve"][60*i+59]["day"])
+                self.assertAlmostEqual(p["gross_pct"]-p["cost_bp"]/100,m["windows"][i],delta=.0006)
             self.assertAlmostEqual(result["curve"][-1][k],m["net_pct"],places=3)
         # 从首日开盘、冻结股数及示例费用独立复算 ETF 的期末美元余额。
         rows=self.raw["SPY"]
@@ -95,6 +102,36 @@ class ResearchTests(unittest.TestCase):
             qty-=1
         expected=ledger.START+qty*(close-op)-ledger.cost(qty*op)
         self.assertEqual(result["metrics"]["SPY"]["total"],expected/100)
+
+    def test_cost_windows_use_filled_shares_and_carry_positions(self):
+        data=deepcopy(self.raw)
+        for row in data["AAPL"][-241:]:
+            row.update(open=100.,close=100.,high=101.,low=99.)
+        data["AAPL"][-240].update(open=110.,high=111.)
+        # 首次开盘跳空，计划买 1000 股，现金只够 908 股。第 61 日清仓。
+        boundary=data["SPY"][-180]["date"]
+        def hold(method,scores,book,last):
+            if not book["count"]:
+                return {"AAPL":1000}, {}
+            if book["last_mark"] < data["SPY"][-181]["date"]:
+                return {"AAPL":book["positions"]["AAPL"]["qty"]}, {}
+            return {}, {}
+
+        with patch.object(model,"signals",return_value={}), patch.object(model,"allocate",hold):
+            parts=model.replay(data)["metrics"]["ridge"]["attribution"]
+            data["AAPL"][-180].update(open=120.,high=121.)
+            changed=model.replay(data)["metrics"]["ridge"]["attribution"]
+        self.assertEqual(parts[0],changed[0])
+        self.assertEqual(parts[0]["traded"],99880)
+        self.assertEqual(parts[0]["turnover_pct"],99.88)
+        self.assertEqual(parts[0]["costs"],49.94)
+        self.assertEqual(parts[1]["start"],boundary)
+        self.assertEqual(parts[1]["initial"],90870.06)
+        self.assertEqual(parts[1]["traded"],90800)
+        self.assertEqual(parts[1]["costs"],45.4)
+        self.assertEqual(parts[1]["turnover_pct"],round(90800/90870.06*100,4))
+        self.assertEqual(changed[1]["traded"],108960)
+        self.assertEqual(parts[2]["traded"],0)
 
 
 class ForwardTests(unittest.TestCase):

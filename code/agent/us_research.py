@@ -178,6 +178,8 @@ def replay(series):
     n = len(series["SPY"])
     first = n-DAYS-1
     books = {m:cash.new() for m in HISTORY}
+    attribution = {m:[] for m in books}
+    turnover = {}
     cache, curve, errors = {}, [], []
     for t in range(first, n-1):
         scores = signals(series, t, cache)
@@ -188,8 +190,21 @@ def replay(series):
         point = {"day": day}
         for m, book in books.items():
             target, _ = allocate(m, scores, book, last)
-            cash.execute(book, day, cash.orders(book, target), bars)
+            if (t-first) % 60 == 0:
+                turnover[m] = dict(start=day, capital=book["close"], fees=book["fees"], amount=0)
+            window = turnover[m]
+            fills = cash.execute(book, day, cash.orders(book, target), bars)
+            window["amount"] += sum(f["filled"] * cash.cents(f["price"]) for f in fills)
             point[m] = cash.mark(book, day, prices)
+            if (t-first+1) % 60 == 0:
+                capital = window["capital"]
+                fees = book["fees"] - window["fees"]
+                attribution[m].append(dict(
+                    start=window["start"], end=day, initial=capital/100,
+                    traded=window["amount"]/100, costs=fees/100,
+                    turnover_pct=round(100*window["amount"]/capital, 4),
+                    cost_bp=round(10000*fees/capital, 4),
+                    gross_pct=round(100*(book["close"]+fees-capital)/capital, 5)))
         curve.append(point)
         if t+2 < n:
             for k,s in scores.items():
@@ -202,6 +217,7 @@ def replay(series):
     for m, book in books.items():
         data = cash.snapshot(book, prices, day)
         data.pop("positions")
+        data["attribution"] = attribution[m]
         data["windows"] = []
         for i in range(0, DAYS, 60):
             current = curve[i+59][m]
