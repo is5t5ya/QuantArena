@@ -173,6 +173,14 @@ def plan(series, books, evidence, frozen_at):
                 scores=scores, reviews=reviews, evidence=evidence, targets=targets, orders=queues)
 
 
+def _validation(errors):
+    """相对同股训练均值的样本外 R²，按股票和日期合并平方误差。"""
+    base = math.fsum(x["mean"] for x in errors)
+    result = {key:round(100*(1-math.fsum(x[key] for x in errors)/base), 4) if base else None
+              for key in ("score", "shrink", "ensemble")}
+    return dict(**result, count=len(errors))
+
+
 def replay(series):
     """连续 240 次开盘。历史没有当时已知的财报、新闻与利率快照，禁止模拟多空评议。"""
     n = len(series["SPY"])
@@ -181,11 +189,25 @@ def replay(series):
     attribution = {m:[] for m in books}
     turnover = {}
     cache, curve, errors = {}, [], []
+    windows = []
+    pending = {}
     for t in range(first, n-1):
         scores = signals(series, t, cache)
         last = {k:v[t]["close"] for k,v in series.items()}
         bars = {k:v[t+1] for k,v in series.items()}
         day = bars["SPY"]["date"]
+        if (t-first) % 60 == 0:
+            offset = len(errors)
+            start = day
+            first_signal = series["SPY"][max(first, t-1)]["date"]
+        # 上个信号的第二次开盘刚刚到达，跨段预测归入兑现日所在段。
+        for k, s in pending.items():
+            realized = (bars[k]["open"]/series[k][t]["open"]-1)*10000
+            errors.append({key:(realized-s[key])**2 for key in ("mean","score","shrink","ensemble")})
+        pending = scores
+        if (t-first+1) % 60 == 0:
+            windows.append(dict(start=start, end=day, first_signal=first_signal,
+                                last_signal=series["SPY"][t-1]["date"], **_validation(errors[offset:])))
         prices = {k:b["close"] for k,b in bars.items()}
         point = {"day": day}
         for m, book in books.items():
@@ -206,13 +228,6 @@ def replay(series):
                     cost_bp=round(10000*fees/capital, 4),
                     gross_pct=round(100*(book["close"]+fees-capital)/capital, 5)))
         curve.append(point)
-        if t+2 < n:
-            for k,s in scores.items():
-                realized = (series[k][t+2]["open"]/bars[k]["open"]-1)*10000
-                errors.append({key:(realized-s[key])**2 for key in ("mean","score","shrink")})
-    base = math.fsum(x["mean"] for x in errors)
-    validation = {key:round(100*(1-math.fsum(x[key] for x in errors)/base), 4) if base else None
-                  for key in ("score","shrink")}
     results = {}
     for m, book in books.items():
         data = cash.snapshot(book, prices, day)
@@ -225,4 +240,4 @@ def replay(series):
             data["windows"].append(round(100*((100+current)/(100+prev)-1), 3))
         results[m] = data
     return dict(start=curve[0]["day"], end=curve[-1]["day"], days=DAYS, metrics=results,
-                validation=dict(**validation, count=len(errors)), curve=curve)
+                validation=dict(**_validation(errors), windows=windows), curve=curve)

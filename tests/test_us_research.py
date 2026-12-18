@@ -82,6 +82,12 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["days"],240)
         self.assertNotIn("rivals",result["metrics"])
         self.assertEqual(result["validation"]["count"],239*len(POOL))
+        windows=result["validation"]["windows"]
+        self.assertEqual([w["count"] for w in windows],[d*len(POOL) for d in (59,60,60,60)])
+        for i,w in enumerate(windows):
+            self.assertEqual(w["start"],result["curve"][60*i]["day"])
+            self.assertEqual(w["end"],result["curve"][60*i+59]["day"])
+            self.assertEqual(w["last_signal"],self.raw["SPY"][-183+60*i]["date"])
         self.assertEqual(result["metrics"]["equal"]["trades"],12)
         self.assertEqual(result["metrics"]["QQQ"]["trades"],1)
         for k,m in result["metrics"].items():
@@ -102,6 +108,26 @@ class ResearchTests(unittest.TestCase):
             qty-=1
         expected=ledger.START+qty*(close-op)-ledger.cost(qty*op)
         self.assertEqual(result["metrics"]["SPY"]["total"],expected/100)
+
+    def test_validation_waits_for_second_open_across_windows(self):
+        data=deepcopy(self.raw)
+        for row in data["AAPL"][-240:]:
+            row.update(open=100.,close=100.,high=102.,low=99.)
+        scores={"AAPL":dict(mean=0.,score=100.,shrink=25.,ensemble=50.)}
+        with patch.object(model,"signals",return_value=scores), patch.object(model,"allocate",return_value=({},{})):
+            before=model.replay(data)["validation"]
+            data["AAPL"][-180]["open"]=101.
+            after=model.replay(data)["validation"]
+        first,second=after["windows"][:2]
+        self.assertEqual(first,before["windows"][0])
+        self.assertIsNone(first["score"])
+        self.assertEqual(second["first_signal"],data["SPY"][-182]["date"])
+        # 第 61、62 日分别兑现上涨和回落，其余日期实际收益为零。
+        down=(100/101-1)*10000
+        for key,pred in (("score",100),("shrink",25),("ensemble",50)):
+            for segment,n in ((second,60),(after,239)):
+                loss=(100-pred)**2+(down-pred)**2+(n-2)*pred**2
+                self.assertEqual(segment[key],round(100*(1-loss/(100**2+down**2)),4))
 
     def test_cost_windows_use_filled_shares_and_carry_positions(self):
         data=deepcopy(self.raw)
