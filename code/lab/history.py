@@ -88,6 +88,8 @@ def parse(code, raw, days):
     actions = {}
     for s in events.get("splits", {}).values():
         day = _day(s["date"])
+        if not (s["numerator"] > 0 and s["denominator"] > 0):
+            raise ValueError(f"{code} 拆股比例无效")
         factor = s["numerator"] / s["denominator"]
         if day not in days or day in actions or not 0 < factor < math.inf:
             raise ValueError(f"{code} 拆股记录无效")

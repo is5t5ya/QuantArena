@@ -53,9 +53,11 @@ def freeze(home, end, items, sources):
     obj = dict(end=end, sources=sources, rows=items)
     prev = load(path, None)
     fingerprint = digest(obj)
-    if prev:
-        if prev.get("sha256") != fingerprint or prev["data"] != obj:
+    if prev is not None:
+        if (prev.get("sha256") != digest(prev["data"]) or prev["data"]["end"] != end
+                or prev["data"]["rows"] != items):
             raise ValueError("不能覆盖已冻结的事件归档")
+        # 相同事件经重叠查询再次导入时保留第一次采集的时间与来源。
         return prev
     snapshot = dict(observed=utc().isoformat(), sha256=fingerprint, data=obj)
     dump(path, snapshot)
