@@ -11,6 +11,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"code"))
 from agent import planner, us_research as model, us_forward as live
 from core import us_book as ledger
 from core.files import load
+from markets import us_evidence
 from markets.us_symbols import ISSUERS, SYMBOLS, POOL
 from us_service import USDesk
 from us_fixture import prices, evidence, quotes, BEFORE, OPEN, DAY, NEXT
@@ -76,6 +77,50 @@ class ResearchTests(unittest.TestCase):
         asset["news"]["items"]=[]
         asset["finance"]["observed"]=OPEN.isoformat()
         self.assertRaises(ValueError,decide)
+
+    def test_premarket_news_cutoff_through_opening_fees(self):
+        # 盘前取得新闻，一分钟后冻结。观察后、冻结前发布的标题也不可回填。
+        freeze_at = BEFORE + timedelta(minutes=1)
+
+        def run(second):
+            data = evidence(at=freeze_at)
+            asset = data["assets"]["AAPL"]
+            url = asset["news"]["url"]
+            feed = f"""<rss><channel>
+                <item><title>Apple falls</title><link>{url}/a</link>
+                <pubDate>15 Dec 2026 07:00:00 -0500</pubDate></item>
+                <item><title>Apple beats forecasts</title><link>{url}/b</link>
+                <pubDate>15 Dec 2026 12:00:{second:02d} GMT</pubDate></item>
+                </channel></rss>"""
+            asset["finance"]["vote"] = 0
+            with patch.object(us_evidence, "read", return_value=feed.encode()), \
+                    patch.object(us_evidence, "utc", return_value=BEFORE):
+                asset["news"] = us_evidence.news("AAPL")
+            state = live.empty()
+            live.close(state, self.raw)
+            plan = live.freeze(state, self.raw, data, freeze_at)
+            execution = live.quotes(state, quotes(self.raw), OPEN)
+            return plan, execution
+
+        plan, execution = run(1)
+        self.assertEqual(run(59), (plan, execution))
+        self.assertEqual((plan["day"], execution["day"]), (DAY, NEXT))
+        news = plan["evidence"]["assets"]["AAPL"]["news"]
+        self.assertEqual([x["published"] for x in news["items"]], [BEFORE.isoformat()])
+        self.assertEqual(plan["reviews"]["AAPL"]["factor"], .5)
+        qty = 1_000_000 // ledger.cents(self.raw["AAPL"][-1]["close"])  # 一万美元
+        self.assertEqual(plan["targets"]["rivals"]["AAPL"], qty)
+        fill = next(f for f in execution["fills"]["rivals"] if f["code"] == "AAPL")
+        amount = qty * ledger.cents(quotes(self.raw)["AAPL"]["open"])
+        self.assertEqual(fill["filled"], qty)
+        self.assertEqual(ledger.cents(fill["fee"]), (amount * 5 + 5000) // 10000)
+
+        # 将正面消息提前至观察瞬间，两票抵消，纯量价对照不受影响。
+        neutral, other = run(0)
+        self.assertEqual(neutral["reviews"]["AAPL"]["factor"], 1)
+        self.assertEqual(neutral["targets"]["rivals"]["AAPL"], plan["targets"]["ridge"]["AAPL"])
+        self.assertGreater(neutral["targets"]["rivals"]["AAPL"], qty)
+        self.assertEqual(other["fills"]["ridge"], execution["fills"]["ridge"])
 
     def test_history_uses_only_price_controls_and_open_prices(self):
         result=model.replay(self.raw)
