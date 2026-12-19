@@ -34,3 +34,4 @@ jobs:
           node --check code/web/chart.js
           node --check code/web/arena.js
           node --check code/web/us.js
+          node --check code/web/v2.js

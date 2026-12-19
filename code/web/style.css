@@ -17,6 +17,8 @@ button.icon{font:18px/1 Arial;width:32px;padding:0}button svg{width:15px;height:
 .logo i:after{content:"";position:absolute;width:1px;height:calc(100% + 7px);left:1px;top:-3px;background:#fff}
 .logo i:nth-child(2){top:-2px;height:16px}.logo i:nth-child(3){top:0;height:8px}
 .badge{background:#eef4ff;color:var(--blue);font-size:12px;padding:3px 8px;border-radius:5px}
+.lab-entry{color:var(--blue);text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}
+.lab-entry:hover,.lab-entry:focus-visible{text-decoration:underline;text-underline-offset:3px}
 .status{font-size:13px;color:var(--muted);margin-right:6px}.status:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#8593a6;vertical-align:2px;margin-right:6px}
 .status.live:before{background:var(--fall);box-shadow:0 0 0 3px #e1f5ee}
 main.wrap{display:grid;gap:16px;padding:18px 0 28px}
