@@ -12,10 +12,13 @@ from urllib.parse import urlparse, parse_qs
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "code"))
 from service import Service, now_cn
+from core.files import load
 from markets.cn import MarketDataError
 from markets import us
 
 STATIC = {"/":("index.html","text/html"),"/app.js":("app.js","text/javascript"),
+          "/v2":("v2.html","text/html"),"/v2.js":("v2.js","text/javascript"),
+          "/v2.css":("v2.css","text/css"),
           "/arena.js":("arena.js","text/javascript"),
           "/us.js":("us.js","text/javascript"),
           "/chart.js":("chart.js","text/javascript"),"/style.css":("style.css","text/css")}
@@ -57,6 +60,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_body(200,service.state(day))
             if route=="/api/arena":
                 return self.send_body(200,service.comparison(day))
+            if route=="/api/us/v2":
+                report = load(service.us.home/"runs/us/us-v2/report.json", None)
+                return self.send_body(200, {"report":report})
             if route=="/api/us/research":
                 if day:
                     raise ValueError("请查看美股决策记录，不支持按 A 股日期回放")

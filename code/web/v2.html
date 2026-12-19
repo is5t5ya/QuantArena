@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>美股实验室 · QuantRivals</title>
+  <link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/v2.css">
+  <script defer src="/v2.js"></script>
+</head>
+<body class="lab">
+<header class="top"><div class="wrap row between">
+  <div class="row"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><h1>QuantRivals</h1><span class="badge">V2 实验室</span></div>
+  <a class="lab-entry" href="/">← 美股研究</a>
+</div></header>
+<main class="wrap">
+  <div id="status" class="panel pad" role="status">正在读取本机实验结果…</div>
+  <div id="workspace" hidden>
+    <header class="row between head">
+      <div><h2>美股策略对照</h2><p id="dates"></p></div>
+      <div class="row"><span id="regime"></span><button id="reload">重新读取</button></div>
+    </header>
+    <div class="summary-grid">
+      <section class="panel pad curves">
+        <div class="row between">
+          <h3>累计净收益</h3>
+          <div class="row picks">
+            <select id="strategy" aria-label="回放方法"></select>
+            <span>对照</span>
+            <select id="reference" aria-label="对照方法"></select>
+          </div>
+        </div>
+        <div class="metrics" id="metrics"></div>
+        <div class="legend row" id="legend"></div>
+        <canvas tabindex="0" id="plot" role="img" aria-label="累计净收益曲线，聚焦后可用左右方向键逐日查看"></canvas>
+        <div class="row between"><span id="probe" aria-live="off"></span><span>单边 5 基点 · 不含现金分红</span></div>
+      </section>
+      <section class="panel pad council">
+        <div class="row between"><h3>Agent 提名与质疑</h3><select id="ticker" aria-label="查看股票"></select></div>
+        <p id="signal-date"></p>
+        <div id="ballots"></div>
+        <div class="decision"><strong id="verdict"></strong><p id="decision"></p></div>
+        <p id="nominations"></p>
+      </section>
+    </div>
+    <section class="panel">
+      <div class="row between controls">
+        <div class="switch" id="modes" role="group" aria-label="实验结果">
+          <button data-mode="returns" aria-pressed="true">策略表现</button>
+          <button data-mode="prediction" aria-pressed="false">预测误差</button>
+          <button data-mode="segments" aria-pressed="false">分段检验</button>
+          <button data-mode="paper" aria-pressed="false">前瞻观察</button>
+        </div>
+        <select id="slice" aria-label="选择检验条件"></select>
+      </div>
+      <p id="hint"></p>
+      <div class="table-area" tabindex="0" aria-label="实验对照表，可横向滚动"><table id="grid"></table></div>
+    </section>
+    <details class="panel pad" id="audit">
+      <summary>数据覆盖与复验记录</summary>
+      <div id="sources"></div><p id="hash"></p>
+    </details>
+    <p class="foot">模拟研究，固定当代股票池存在幸存者偏差。历史数据可能经过修订。信号产生于美股收盘后，下个交易日开盘模拟成交。账户独立记录，不接入券商。</p>
+  </div>
+</main>
+</body>
+</html>

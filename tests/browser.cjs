@@ -246,6 +246,14 @@ const url=isolated?'http://127.0.0.1:18787/':'http://127.0.0.1:8787/';
     await click('[data-view="workbench"]');
     await page.locator('#chart canvas').waitFor();
     assert.equal(await page.title(),'量化工作台 · QuantRivals');
+    await click('[data-view="us"]');
+    await click('#us .lab-entry');
+    await page.locator('#status').filter({hasText:'本机还没有 V2 实验报告'}).waitFor();
+    assert.equal(await page.locator('#workspace').isVisible(),false);
+    const labResponse=await page.request.get(url+'api/us/v2');
+    assert.deepEqual(await labResponse.json(),{report:null});
+    await click('header .lab-entry');
+    await page.locator('#us').waitFor({state:'visible'});
   }
   assert.deepEqual(errors,[]); console.log('browser tests passed');
  } finally {await br.close()}
